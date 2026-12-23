@@ -203,6 +203,7 @@ class DestroyXRApp {
     const isIsland = arena === 'anime-island';
     this.island.setVisible(isIsland);
     this.room.roomGroup.visible = !isIsland;
+    this.anchors.showPulseRings = !isIsland;
     this.sunLight.intensity = isIsland ? 1.75 : 0.65;
     if (this.simulator && resetCamera) {
       this.simulator.setOpenIslandMode(isIsland);
@@ -404,6 +405,7 @@ class DestroyXRApp {
 
   /**
    * Fires the razor-straight Dismantle Wind Slice + single-beat Monochrome Manga Impact Frame!
+   * Holding a strong charge (power >= 0.84) unleashes a 3-slash Cross-Cleave Multi-Chop Barrage!
    */
   private launchAnimeDismantle(
     origin: THREE.Vector3,
@@ -411,31 +413,48 @@ class DestroyXRApp {
     bladeAxis: THREE.Vector3,
     power: number
   ): void {
-    this.windSlash.launchSlash(origin, dir, bladeAxis, power);
-    // Calculate 2D roll angle of blade for the Manga Impact Frame slash flash
+    const comboBarrage = power >= 0.84;
+    this.windSlash.launchSlash(origin, dir, bladeAxis, power, comboBarrage);
     const slashAngle = Math.atan2(bladeAxis.y, bladeAxis.x);
-    this.animeVFX.triggerImpactFrame(slashAngle, 0xff245c);
-    this.markProgress('windSlashed', 'Dismantle Straight Slice unleashed!');
+    this.animeVFX.triggerImpactFrame(slashAngle, comboBarrage ? 0xff1e56 : 0xff245c);
+    this.markProgress(
+      'windSlashed',
+      comboBarrage ? 'Triple Cross-Cleave Multi-Chop Barrage!' : 'Dismantle Straight Slice unleashed!'
+    );
   }
 
   /**
-   * Unleashes Whitebeard-style Closed-Fist Quake Starburst + Cel-Shaded Cartoon Fireball
-   * + radial mountain/building blast!
+   * Unleashes Closed-Fist Quake Starburst + Cel-Shaded Cartoon Fireball + radial
+   * village/mountain chaos + clean pitch-black ground scorch spot (or shatters the sky!).
    */
   private unleashQuakeBurst(origin: THREE.Vector3, dir: THREE.Vector3, power: number): void {
-    const hit = this.raycastActiveWorld(origin, dir, 38);
+    const hit = this.raycastActiveWorld(origin, dir, 42);
+
+    // Shooting/punching upward into the open sky -> SHATTER THE SKY DOME!
+    if (this.arena === 'anime-island' && !hit && dir.y > 0.14) {
+      const skyPos = origin.clone().addScaledVector(dir, 14.5);
+      this.animeVFX.spawnQuakeBurst(skyPos, this.camera, power, true);
+      const count = this.island.fractureSky(dir, null, 'shatter', power, origin);
+      this.markProgress('surfaceDamaged', `Quake Fist shattered the sky (#${count}) — sky shards raining down!`);
+      return;
+    }
+
     const impactPos = hit
       ? hit.point.clone()
       : origin.clone().addScaledVector(dir, this.arena === 'anime-island' ? 11.5 : 2.6);
 
     this.animeVFX.spawnQuakeBurst(impactPos, this.camera, power, true);
-    this.destruction.spawnExplosionRubble(impactPos, Math.round(22 + power * 18), 0xff4e2a);
+    this.destruction.spawnExplosionRubble(impactPos, Math.round(24 + power * 18), 0xff4e2a);
 
     if (this.arena === 'anime-island') {
-      const blasted = this.island.applyRadialExplosion(impactPos, 5.5 + power * 4.5, 9.5 + power * 5.5);
+      // Leave a clean pitch-black charred blast spot on the ground below the impact (ZERO mesh!)
+      const groundPos = new THREE.Vector3(impactPos.x, 0.024, impactPos.z);
+      this.destruction.spawnBlackSurfaceSpot(groundPos, new THREE.Vector3(0, 1, 0), 1.05 + power * 0.65);
+
+      const blasted = this.island.applyRadialExplosion(impactPos, 6.2 + power * 4.5, 10.5 + power * 5.5);
       this.markProgress(
         'surfaceDamaged',
-        blasted > 0 ? `Quake Fist shattered ${blasted} mountain & temple blocks!` : 'Quake Fist shockwave detonated!'
+        blasted > 0 ? `Quake Fist blasted ${blasted} village & mountain pieces!` : 'Quake Fist shockwave scorched the valley!'
       );
     } else if (hit) {
       this.destruction.damageSurface(hit.surface, hit.point, hit.normal, 1.35);
@@ -813,18 +832,25 @@ class DestroyXRApp {
         } else {
           this.camera.getWorldPosition(_camPos);
           _camDir.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
-          const hit = this.raycastActiveWorld(_camPos, _camDir, 44);
-          this.room.updateSurfaceReticle(hit, this.currentMode, elapsed);
+          const hit = this.raycastActiveWorld(_camPos, _camDir, 48);
+          // Hide geometric surface ring reticle on Anime Island for a clean, ring-free view!
+          this.room.updateSurfaceReticle(
+            this.arena === 'room-ar' ? hit : null,
+            this.currentMode,
+            elapsed
+          );
           if (hit) {
             this.ui.setTargetReadout(
               `${hit.surface.semanticType.toUpperCase()} · ${hit.surface.label}`
             );
+          } else if (this.arena === 'anime-island' && _camDir.y > 0.14) {
+            this.ui.setTargetReadout('SKY · SHATTERABLE HEAVENS');
           } else {
-            this.ui.setTargetReadout(this.arena === 'anime-island' ? 'ANIME SKYLINE' : 'OPEN SPACE');
+            this.ui.setTargetReadout(this.arena === 'anime-island' ? 'ANIME VALLEY' : 'OPEN SPACE');
           }
         }
       }
-    } else if (isXR && this.blackHole.stage === 'idle') {
+    } else if (isXR && this.blackHole.stage === 'idle' && this.arena === 'room-ar') {
       const aimHand = this.hands.frameState.right.tracked
         ? this.hands.frameState.right
         : this.hands.frameState.left.tracked
@@ -840,7 +866,7 @@ class DestroyXRApp {
       this.room.updateSurfaceReticle(null, this.currentMode, elapsed);
     }
 
-    // 4. Step physics, Anime Island cliff-shearing, GPU-instanced destruction, Anime VFX & Black Hole
+    // 4. Step physics, Multi-Chop Anime Island slicing, GPU-instanced destruction, Anime VFX & Black Hole
     const bhPos = this.blackHole.getSingularityPosition();
     const bhPull = this.blackHole.getGravityPullStrength();
     const isIslandOpen = this.arena === 'anime-island';
@@ -864,27 +890,61 @@ class DestroyXRApp {
     this.windSlash.update(
       dt,
       elapsed,
-      (surface, hitPoint, dir, bladeAxis) => {
+      (surface, hitPoint, dir, bladeAxis, cutPlaneNormal, bladeWidth) => {
         if (isIslandOpen) {
-          this.island.shearStructureAlongSlice(surface, dir, bladeAxis);
+          const outcome = this.island.sliceAlongWorldPlane(
+            surface,
+            hitPoint,
+            dir,
+            cutPlaneNormal,
+            bladeAxis,
+            bladeWidth
+          );
+          if (outcome.newPieceCount > 0) {
+            this.markProgress(
+              'windSlashed',
+              `Chopped ${outcome.hitLabel} into ${outcome.newPieceCount} pieces — slice again to dice!`
+            );
+          } else {
+            this.markProgress('windSlashed', `Dismantle sliced clean through ${surface.label}!`);
+          }
+        } else {
+          this.markProgress('windSlashed', `Dismantle sliced clean through ${surface.label}!`);
         }
-        this.simulator.addImpactImpulse(0.45);
+        this.simulator.addImpactImpulse(0.42);
         this.hands.pulseHaptics('both', 0.78, 80);
-        this.markProgress('windSlashed', `Dismantle sliced clean through ${surface.label}!`);
-        void hitPoint;
       },
-      this.raycastActiveWorld
+      this.raycastActiveWorld,
+      isIslandOpen
+        ? (dir, bladeAxis, power) => {
+            const count = this.island.fractureSky(dir, bladeAxis, 'slash', power, _camPos);
+            this.animeVFX.triggerImpactFrame(Math.atan2(bladeAxis.y, bladeAxis.x), 0x52e5ff);
+            this.sound.playGlassCrack(_camPos.clone().addScaledVector(dir, 6));
+            this.markProgress('windSlashed', `Tore open the sky (#${count}) — sky shards raining down!`);
+          }
+        : undefined,
+      !isIslandOpen
     );
     this.animeVFX.update(dt, elapsed, activeCam, (orb, stepDist) => {
       const dir = orb.velocity.clone().normalize();
       const hit = this.raycastActiveWorld(orb.group.position, dir, stepDist + 0.45);
-      if (!hit) return false;
+      if (!hit) {
+        // Hollow Orb shot high into the open sky -> SHATTER THE SKY DOME!
+        if (isIslandOpen && dir.y > 0.16 && (orb.group.position.y > 11.5 || orb.age > 0.45)) {
+          this.animeVFX.spawnCartoonFireball(orb.group.position, 0.95);
+          const count = this.island.fractureSky(dir, null, 'shatter', orb.power, _camPos);
+          this.sound.playGlassCrack(orb.group.position);
+          this.markProgress('surfaceDamaged', `Hollow Orb shattered the sky (#${count})!`);
+          return true;
+        }
+        return false;
+      }
 
       this.destruction.damageSurface(hit.surface, hit.point, hit.normal, 1.25);
-      this.animeVFX.spawnCartoonFireball(hit.point, 0.9);
+      this.animeVFX.spawnCartoonFireball(hit.point, 0.85);
       this.destruction.spawnExplosionRubble(hit.point, 20, 0xff3b5c);
       if (isIslandOpen) {
-        this.island.applyRadialExplosion(hit.point, 4.8, 9.0);
+        this.island.applyRadialExplosion(hit.point, 5.2, 9.5);
       }
       this.simulator.addImpactImpulse(0.42);
       this.markProgress('surfaceDamaged', `Hollow Orb blasted ${hit.surface.label}!`);

@@ -36,6 +36,7 @@ const _tmpQuat = new THREE.Quaternion();
  */
 export class SpatialAnchorManager {
   public readonly pinsGroup = new THREE.Group();
+  public showPulseRings = false;
 
   private records: SpatialAnchorRecord[] = [];
   private persistentCount = 0;
@@ -116,7 +117,7 @@ export class SpatialAnchorManager {
       persist
     });
 
-    if (showPulse) {
+    if (showPulse && this.showPulseRings) {
       this.spawnLockPulse(_tmpPos, _tmpQuat, kind);
     }
 

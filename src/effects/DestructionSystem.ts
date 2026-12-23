@@ -9,7 +9,6 @@ const MAX_GLASS = 120;
 const MAX_DUST = 72;
 const MAX_SPARKS = 120;
 const MAX_PROJECTILES = 16;
-const MAX_SHOCKWAVES = 8;
 
 // Module-level scratch objects (zero per-frame GC allocations)
 const _mat4 = new THREE.Matrix4();
@@ -161,17 +160,24 @@ function createGlassCrackTexture(seedOffset: number): THREE.CanvasTexture {
 }
 
 /**
- * Shared stereoscopic parallax depth cavity shader for wall breaches & ceiling sky-rifts.
+ * Clean Stylized Pitch-Black Surface Impact / Scorch Spot Shader (ZERO wireframe
+ * or rebar mesh grid!):
+ * Renders a crisp charred black blast spot with organic jagged anime crater edges,
+ * radiating ink fracture veins, soft fading soot halo, and subtle cooling embers
+ * directly on floors, walls, mountains, and buildings.
  */
 function createParallaxBreachMaterial(isCeilingSkyRift: boolean): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
     uniforms: {
       uTime: { value: 0 },
       uSeed: { value: Math.random() * 100 },
-      uIsCeiling: { value: isCeilingSkyRift ? 1.0 : 0.0 }
+      uIsCeiling: { value: isCeilingSkyRift ? 1.0 : 0.0 },
+      uAge: { value: 0.0 }
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -195,6 +201,7 @@ function createParallaxBreachMaterial(isCeilingSkyRift: boolean): THREE.ShaderMa
       uniform float uTime;
       uniform float uSeed;
       uniform float uIsCeiling;
+      uniform float uAge;
 
       varying vec2 vUv;
       varying vec3 vWorldPos;
@@ -222,65 +229,55 @@ function createParallaxBreachMaterial(isCeilingSkyRift: boolean): THREE.ShaderMa
         float angle = atan(p.y, p.x);
         float dist = length(p);
 
+        // Organic jagged anime scorch silhouette
         float jag =
-          0.14 * sin(angle * 7.0 + uSeed) +
-          0.08 * cos(angle * 13.0 - uSeed * 1.7) +
-          0.05 * sin(angle * 23.0 + uSeed * 0.5);
-        float outerRadius = 0.78 + jag;
-        float innerRadius = outerRadius - 0.14;
+          0.13 * sin(angle * 7.0 + uSeed) +
+          0.075 * cos(angle * 13.0 - uSeed * 1.6) +
+          0.045 * sin(angle * 21.0 + uSeed * 0.7);
+        float coreRadius = 0.56 + jag * 0.85;
+        float sootRadius = 0.86 + jag * 0.5;
 
-        if (dist > outerRadius + 0.12) discard;
+        if (dist > sootRadius + 0.12) discard;
 
-        vec3 viewDir = normalize(vWorldPos - cameraPosition);
-        float vn = max(0.25, abs(dot(viewDir, vWorldNormal)));
-        vec2 parallax = vec2(
-          dot(viewDir, vWorldTangent),
-          dot(viewDir, vWorldBitangent)
-        ) / vn;
-
-        if (dist > outerRadius) {
-          float crackLines = smoothstep(0.66, 0.92, sin(angle * 19.0 + uSeed) * 0.5 + 0.5);
-          float fade = 1.0 - smoothstep(outerRadius, outerRadius + 0.12, dist);
-          vec3 edgeColor = mix(vec3(0.22, 0.20, 0.19), vec3(0.98, 0.56, 0.22), crackLines * 0.42);
-          gl_FragColor = vec4(edgeColor, fade * (0.45 + crackLines * 0.45));
-          return;
-        }
-
-        if (dist > innerRadius) {
-          float rimT = (dist - innerRadius) / (outerRadius - innerRadius);
-          float grain = noise(p * 18.0 + uSeed);
-          vec3 concrete = mix(vec3(0.11, 0.10, 0.11), vec3(0.38, 0.34, 0.31), grain);
-          float ember = (1.0 - rimT) * smoothstep(0.42, 0.88, noise(p * 9.0 - uTime * 0.4));
-          concrete += vec3(0.98, 0.48, 0.16) * ember * 0.72;
-          gl_FragColor = vec4(concrete, 0.98);
-          return;
-        }
-
-        if (uIsCeiling > 0.5) {
-          vec2 skyUv = p + parallax * 0.65;
-          float nebula = noise(skyUv * 3.5 + vec2(uTime * 0.04, -uTime * 0.03));
-          float nebula2 = noise(skyUv * 7.2 - vec2(uTime * 0.06, uTime * 0.02));
-          vec3 sky = mix(vec3(0.02, 0.04, 0.09), vec3(0.09, 0.26, 0.38), nebula);
-          sky += vec3(0.44, 0.26, 0.11) * smoothstep(0.58, 0.95, nebula2) * 0.5;
-          vec2 starGrid = floor((skyUv + 4.0) * 32.0);
+        // Clean Room-AR ceiling rift (smooth starfield without any grid bars)
+        if (uIsCeiling > 0.5 && dist < coreRadius) {
+          vec3 viewDir = normalize(vWorldPos - cameraPosition);
+          float vn = max(0.25, abs(dot(viewDir, vWorldNormal)));
+          vec2 parallax = vec2(dot(viewDir, vWorldTangent), dot(viewDir, vWorldBitangent)) / vn;
+          vec2 skyUv = p + parallax * 0.55;
+          float neb = noise(skyUv * 3.8 + vec2(uTime * 0.04, -uTime * 0.03));
+          vec3 sky = mix(vec3(0.015, 0.02, 0.055), vec3(0.08, 0.22, 0.36), neb);
+          vec2 starGrid = floor((skyUv + 4.0) * 30.0);
           float star = step(0.965, hash(starGrid)) * (0.65 + 0.35 * sin(uTime * 3.0 + hash(starGrid) * 20.0));
-          sky += vec3(0.94, 0.97, 1.0) * star;
-          float beam = smoothstep(0.055, 0.035, abs(fract((p.x + parallax.x * 0.18) * 2.2 + 0.3) - 0.5));
-          sky = mix(sky, vec3(0.08, 0.07, 0.06), beam * 0.85);
-          gl_FragColor = vec4(sky, 0.99);
-        } else {
-          vec2 deepUv = p + parallax * 0.38;
-          float n = noise(deepUv * 6.5 + uSeed);
-          vec3 cavity = mix(vec3(0.02, 0.025, 0.035), vec3(0.12, 0.10, 0.09), n);
-          vec2 rebarUv = p + parallax * 0.14;
-          float rebarV = smoothstep(0.042, 0.022, abs(fract(rebarUv.x * 2.4 + 0.2) - 0.5));
-          float rebarH = smoothstep(0.042, 0.022, abs(fract(rebarUv.y * 2.4 + 0.6) - 0.5));
-          float rebar = max(rebarV, rebarH);
-          cavity = mix(cavity, vec3(0.25, 0.23, 0.22), rebar * 0.88);
-          float glow = (1.0 - dist / innerRadius) * (0.32 + 0.2 * sin(uTime * 2.2 + uSeed));
-          cavity += vec3(0.72, 0.30, 0.10) * glow * 0.38;
-          gl_FragColor = vec4(cavity, 0.99);
+          sky += vec3(0.95, 0.98, 1.0) * star;
+          gl_FragColor = vec4(sky, 0.98);
+          return;
         }
+
+        // Solid pitch-black stylized blast spot core (NO rebar, NO wireframe, NO grid mesh!)
+        float grain = noise(p * 11.0 + uSeed);
+        float innerSpot = 1.0 - smoothstep(coreRadius - 0.05, coreRadius + 0.04, dist);
+
+        // Crisp radial manga fracture fissures extending subtly outside the black blast spot
+        float fissureWave = abs(sin(angle * 8.0 + uSeed + noise(p * 6.0) * 1.4));
+        float fissures = smoothstep(0.94, 0.995, fissureWave) * (1.0 - smoothstep(coreRadius * 0.85, sootRadius, dist));
+
+        // Soft charcoal soot ring fading smoothly to 0 alpha
+        float sootHalo = (1.0 - smoothstep(coreRadius * 0.72, sootRadius, dist)) * (0.34 + grain * 0.22);
+
+        // Brief warm ember kiss on the outer charred lip that cools quickly to pure black
+        float cool = exp(-uAge * 1.6);
+        float rimBand = smoothstep(coreRadius - 0.14, coreRadius, dist) * (1.0 - smoothstep(coreRadius, coreRadius + 0.08, dist));
+
+        vec3 pitchBlack = vec3(0.018, 0.020, 0.026);
+        vec3 sootDark = vec3(0.055, 0.058, 0.070);
+        vec3 ember = vec3(0.95, 0.42, 0.14) * cool * rimBand * 0.55;
+
+        vec3 col = mix(sootDark, pitchBlack, clamp(innerSpot + fissures, 0.0, 1.0)) + ember;
+        float alpha = clamp(innerSpot * 0.96 + fissures * 0.86 + sootHalo, 0.0, 0.96);
+        if (alpha < 0.015) discard;
+
+        gl_FragColor = vec4(col, alpha);
       }
     `
   });
@@ -583,24 +580,7 @@ export class DestructionSystem {
     this.projectileInst.instanceMatrix.needsUpdate = true;
     this.effectsGroup.add(this.projectileInst);
 
-    // 6. Pooled Surface Shockwave Rings
-    const ringGeo = new THREE.RingGeometry(0.18, 0.23, 28);
-    for (let i = 0; i < MAX_SHOCKWAVES; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: 0xffb85c,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        depthWrite: false
-      });
-      const mesh = new THREE.Mesh(ringGeo, mat);
-      mesh.visible = false;
-      this.effectsGroup.add(mesh);
-      this.shockwaves.push({ mesh, mat, active: false, age: 0, maxAge: 0.42, maxScale: 3.2 });
-    }
-
-    // 7. Pooled Dynamic Impact Flash PointLights (instant real-time wall lighting flash!)
+    // 6. Pooled Dynamic Impact Flash PointLights (instant real-time wall lighting flash!)
     for (let i = 0; i < 2; i++) {
       const light = new THREE.PointLight(0xffb454, 0, 5.5, 1.5);
       this.effectsGroup.add(light);
@@ -609,7 +589,7 @@ export class DestructionSystem {
   }
 
   /**
-   * Pre-compiles breach & straight-slice shaders off-camera at startup so the
+   * Pre-compiles black-blast & straight-slice shaders off-camera at startup so the
    * very first impact has ZERO frame-drop stutter!
    */
   public warmUp(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
@@ -684,29 +664,41 @@ export class DestructionSystem {
     flash.maxAge = duration;
   }
 
-  private triggerShockwave(
+  /**
+   * Emits bright anime slice sparks, flying chips, and slash audio WITHOUT
+   * leaving floating quads on dynamic 3D blocks that split & fly apart.
+   */
+  public spawnSliceSparkBurst(
     pos: THREE.Vector3,
     normal: THREE.Vector3,
-    colorHex: number,
-    maxScale = 3.2
+    tangentCut: THREE.Vector3,
+    length = 1.6
   ): void {
-    const slot = this.shockwaves.find((s) => !s.active) ?? this.shockwaves[0];
-    slot.active = true;
-    slot.age = 0;
-    slot.maxAge = 0.36;
-    slot.maxScale = maxScale;
-    slot.mat.color.setHex(colorHex);
-    slot.mat.opacity = 0.85;
-    slot.mesh.position.copy(pos).addScaledVector(normal, 0.025);
-    _v1.copy(slot.mesh.position).add(normal);
-    slot.mesh.lookAt(_v1);
-    slot.mesh.scale.setScalar(0.2);
-    slot.mesh.visible = true;
+    const burstPoints = [-0.36, 0, 0.36];
+    for (const frac of burstPoints) {
+      const bp = pos.clone().addScaledVector(tangentCut, frac * length);
+      this.spawnSparkBurst(bp, normal, 8, 0x8efaff);
+    }
+    this.spawnDebrisBurst(pos, normal, 10, false, false);
+    this.spawnDustBurst(pos, normal, 4);
+    this.triggerImpactFlash(pos.clone().addScaledVector(normal, 0.25), 0x7ef8ff, 4.4, 0.18);
+    this.sound.playWallBlast(pos);
   }
 
   /**
-   * Real-time semantic surface destruction with pooled flashes, shockwaves,
-   * GPU-instanced shards & sparks, and staged secondary crumbling rubble.
+   * Places a clean pitch-black charred blast spot on any static surface
+   * (floor, grass meadow, road, room wall) — zero mesh/wireframe artifacts!
+   */
+  public spawnBlackSurfaceSpot(pos: THREE.Vector3, normal: THREE.Vector3, radius = 0.72): void {
+    const n = normal.clone().normalize();
+    const spawnPos = pos.clone().addScaledVector(n, 0.02 + (this.totalHits % 6) * 0.002);
+    this.spawnParallaxBreach(spawnPos, n, radius, false);
+  }
+
+  /**
+   * Real-time semantic surface destruction: clean pitch-black blast spots on
+   * floors/static surfaces (NO rebar wireframe mesh, NO flat rings!) + rich
+   * GPU-instanced debris, sparks, dust puffs, and secondary crumbling rubble.
    */
   public damageSurface(
     surface: RoomSurface,
@@ -719,27 +711,25 @@ export class DestructionSystem {
     surface.damage = Math.min(1, surface.damage + 0.28 * intensity);
 
     const normal = hitNormal.clone().normalize();
-    const spawnPos = hitPoint.clone().addScaledVector(normal, 0.015 + (surface.hitCount % 5) * 0.002);
+    const spawnPos = hitPoint.clone().addScaledVector(normal, 0.02 + (surface.hitCount % 5) * 0.002);
+    const isDynamicIslandBlock = Boolean(surface.mesh.userData.islandBlock);
 
-    if (surface.semanticType === 'window') {
+    if (surface.semanticType === 'window' && !isDynamicIslandBlock) {
       this.spawnWindowCrack(spawnPos, normal, intensity);
-      // Second heavy strike punches an open dark glass breach right through the window!
       if (surface.hitCount >= 2) {
-        this.spawnParallaxBreach(spawnPos, normal, 0.42 * intensity, true);
+        this.spawnParallaxBreach(spawnPos, normal, 0.42 * intensity, false);
       }
       this.spawnDebrisBurst(spawnPos, normal, Math.round(18 * intensity), true, false);
       this.spawnSparkBurst(spawnPos, normal, 16, 0xb8f5ff);
-      this.triggerShockwave(spawnPos, normal, 0x99f2ff, 2.8 * intensity);
-      this.triggerImpactFlash(spawnPos.clone().addScaledVector(normal, 0.25), 0xa8f2ff, 4.2, 0.22);
+      this.triggerImpactFlash(spawnPos.clone().addScaledVector(normal, 0.25), 0xa8f2ff, 4.2, 0.2);
       this.queueTrickle(spawnPos, normal, true, false, 6);
       this.sound.playGlassCrack(hitPoint);
-    } else if (surface.semanticType === 'ceiling') {
+    } else if (surface.semanticType === 'ceiling' && !isDynamicIslandBlock) {
       this.spawnParallaxBreach(spawnPos, normal, 0.78 * intensity, true);
       this.spawnDebrisBurst(spawnPos, new THREE.Vector3(0, -1, 0), Math.round(20 * intensity), false, true);
       this.spawnDustBurst(spawnPos, new THREE.Vector3(0, -1, 0), 9);
       this.spawnSparkBurst(spawnPos, new THREE.Vector3(0, -1, 0), 14, 0xffd182);
-      this.triggerShockwave(spawnPos, normal, 0xffcb78, 4.2 * intensity);
-      this.triggerImpactFlash(spawnPos.clone().add(new THREE.Vector3(0, -0.3, 0)), 0xffc872, 5.2, 0.28);
+      this.triggerImpactFlash(spawnPos.clone().add(new THREE.Vector3(0, -0.3, 0)), 0xffc872, 4.8, 0.24);
       this.queueTrickle(spawnPos, new THREE.Vector3(0, -1, 0), false, true, 10);
       this.sound.playCeilingCollapse(hitPoint);
     } else if (surface.semanticType === 'furniture' && surface.mesh.userData.isProp) {
@@ -751,22 +741,26 @@ export class DestructionSystem {
       this.triggerImpactFlash(spawnPos, 0xffb04f, 3.8, 0.18);
       this.sound.playWallBlast(hitPoint);
     } else {
-      const radius = (surface.semanticType === 'floor' ? 0.58 : 0.66) * intensity;
-      this.spawnParallaxBreach(spawnPos, normal, radius, false);
-      this.spawnDebrisBurst(spawnPos, normal, Math.round(16 * intensity), false, false);
-      this.spawnDustBurst(spawnPos, normal, 8);
-      this.spawnSparkBurst(spawnPos, normal, 16, 0xffa84c);
-      this.triggerShockwave(spawnPos, normal, 0xffa64a, 3.6 * intensity);
-      this.triggerImpactFlash(spawnPos.clone().addScaledVector(normal, 0.25), 0xff9f40, 4.8, 0.24);
-      this.queueTrickle(spawnPos, normal, false, false, 7);
+      // On floors & static walls -> clean pitch-black anime scorch blast spot + debris!
+      // On moving/exploding Anime Island blocks -> pure debris + sparks + ground scorch (zero floating quads!)
+      if (!isDynamicIslandBlock) {
+        const radius = (surface.semanticType === 'floor' ? 0.72 : 0.64) * intensity;
+        this.spawnParallaxBreach(spawnPos, normal, radius, false);
+      } else {
+        const groundSpot = new THREE.Vector3(hitPoint.x, 0.024, hitPoint.z);
+        this.spawnParallaxBreach(groundSpot, new THREE.Vector3(0, 1, 0), 0.78 * intensity, false);
+      }
+      this.spawnDebrisBurst(spawnPos, normal, Math.round(20 * intensity), false, false);
+      this.spawnDustBurst(spawnPos, normal, 10);
+      this.spawnSparkBurst(spawnPos, normal, 18, 0xffa84c);
+      this.triggerImpactFlash(spawnPos.clone().addScaledVector(normal, 0.25), 0xff9f40, 4.6, 0.22);
+      this.queueTrickle(spawnPos, normal, false, false, 6);
       this.sound.playWallBlast(hitPoint);
     }
   }
 
   /**
-   * Razor-Straight Wind Slice Cut Seam:
-   * Projects the exact 3D slice plane onto the surface so adjacent walls,
-   * windows, and ceilings share ONE mathematically straight glowing cleave line!
+   * Razor-Straight Wind Slice Cut Seam for static surfaces (Room AR walls & ground).
    */
   public applyWindSlashCut(
     surface: RoomSurface,
@@ -781,9 +775,8 @@ export class DestructionSystem {
     surface.damage = Math.min(1, surface.damage + 0.44);
 
     const normal = hitNormal.clone().normalize();
-    const pos = hitPoint.clone().addScaledVector(normal, 0.018 + (surface.hitCount % 4) * 0.002);
+    const pos = hitPoint.clone().addScaledVector(normal, 0.02 + (surface.hitCount % 4) * 0.002);
 
-    // Exact geometric intersection line of the 3D slice plane and this surface plane!
     const tangentCut = new THREE.Vector3().crossVectors(cutPlaneNormal, normal);
     if (tangentCut.lengthSq() < 0.004) {
       tangentCut.copy(fallbackTangent).addScaledVector(normal, -fallbackTangent.dot(normal));
@@ -795,7 +788,6 @@ export class DestructionSystem {
     tangentCut.normalize();
     const bitangent = new THREE.Vector3().crossVectors(normal, tangentCut).normalize();
 
-    // Clone from pre-compiled Straight Slice shader template (zero stall!)
     const sliceMat = this.straightSliceTemplate.clone();
     sliceMat.uniforms = {
       uAge: { value: 0 },
@@ -805,25 +797,22 @@ export class DestructionSystem {
 
     const clampedLen = Math.min(sliceLength, Math.max(1.2, Math.max(surface.width, surface.height) * 0.92));
     const sliceMesh = new THREE.Mesh(this.sharedPlaneGeo, sliceMat);
-    sliceMesh.scale.set(clampedLen, 0.24, 1);
+    sliceMesh.scale.set(clampedLen, 0.22, 1);
     sliceMesh.position.copy(pos);
     const basis = new THREE.Matrix4().makeBasis(tangentCut, bitangent, normal);
     sliceMesh.quaternion.setFromRotationMatrix(basis);
 
-    this.effectsGroup.add(sliceMesh);
-    this.breaches.push(sliceMesh);
+    this.pushDecalMesh(sliceMesh);
     this.sliceMaterials.push({ mat: sliceMat, createdAt: performance.now() * 0.001 });
     this.anchors.anchorObject(sliceMesh, 'slash-scar', false, true);
 
-    // Burst glowing cyan sparks + debris cleanly along BOTH sides of the straight cut!
     const burstPoints = [-0.36, 0, 0.36];
     for (const frac of burstPoints) {
       const bp = pos.clone().addScaledVector(tangentCut, frac * clampedLen);
       this.spawnSparkBurst(bp, normal, 7, 0x8efaff);
     }
 
-    this.triggerImpactFlash(pos.clone().addScaledVector(normal, 0.28), 0x7ef8ff, 5.2, 0.24);
-    this.triggerShockwave(pos, normal, 0x7ef8ff, 3.2);
+    this.triggerImpactFlash(pos.clone().addScaledVector(normal, 0.28), 0x7ef8ff, 4.8, 0.2);
 
     if (surface.semanticType === 'window') {
       this.spawnWindowCrack(pos, normal, 1.15);
@@ -844,6 +833,22 @@ export class DestructionSystem {
         );
       }
       this.sound.playWallBlast(hitPoint);
+    }
+  }
+
+  private pushDecalMesh(mesh: THREE.Mesh): void {
+    this.effectsGroup.add(mesh);
+    this.breaches.push(mesh);
+    // Strict Quest 3 decal budget cap (recycle oldest scorch/scar cleanly)
+    if (this.breaches.length > 48) {
+      const oldest = this.breaches.shift();
+      if (oldest) {
+        this.anchors.removeAnchorForObject(oldest);
+        this.effectsGroup.remove(oldest);
+        if (oldest instanceof THREE.Mesh && oldest.material instanceof THREE.Material) {
+          oldest.material.dispose();
+        }
+      }
     }
   }
 
@@ -880,8 +885,7 @@ export class DestructionSystem {
     crack.lookAt(pos.clone().add(normal));
     crack.rotateZ(Math.random() * Math.PI * 2);
 
-    this.effectsGroup.add(crack);
-    this.breaches.push(crack);
+    this.pushDecalMesh(crack);
     this.anchors.anchorObject(crack, 'window-crack', false, true);
   }
 
@@ -896,18 +900,21 @@ export class DestructionSystem {
     mat.uniforms = {
       uTime: { value: 0 },
       uSeed: { value: Math.random() * 100 },
-      uIsCeiling: { value: isCeiling ? 1.0 : 0.0 }
+      uIsCeiling: { value: isCeiling ? 1.0 : 0.0 },
+      uAge: { value: 0.0 }
     };
-    const size = radius * 2;
+    const size = radius * 2.25;
     const mesh = new THREE.Mesh(this.sharedPlaneGeo, mat);
     mesh.scale.set(size, size, 1);
     mesh.position.copy(pos);
     mesh.lookAt(pos.clone().add(normal));
     mesh.rotateZ(Math.random() * Math.PI * 2);
 
-    this.effectsGroup.add(mesh);
-    this.breaches.push(mesh);
+    this.pushDecalMesh(mesh);
     this.breachMaterials.push(mat);
+    if (this.breachMaterials.length > 48) {
+      this.breachMaterials.shift();
+    }
     this.anchors.anchorObject(mesh, 'breach', false, true);
   }
 
@@ -1152,9 +1159,11 @@ export class DestructionSystem {
   ): void {
     const rayFn = customRaycast ?? ((o, d, dist) => this.room.raycastSurfaces(o, d, dist));
 
-    // 1. Update parallax breach & cooling straight-slice shader uniforms
+    // 1. Update black scorch spots & cooling straight-slice shader uniforms
     for (let i = 0; i < this.breachMaterials.length; i++) {
-      this.breachMaterials[i].uniforms.uTime.value = elapsedTime;
+      const m = this.breachMaterials[i];
+      m.uniforms.uTime.value = elapsedTime;
+      if (m.uniforms.uAge) m.uniforms.uAge.value += dt;
     }
     const nowSec = performance.now() * 0.001;
     for (let i = 0; i < this.sliceMaterials.length; i++) {

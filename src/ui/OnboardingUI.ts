@@ -279,7 +279,7 @@ export class OnboardingUI {
     if (!progress.windSlashed) {
       this.cueText.innerHTML =
         arena === 'anime-island'
-          ? 'Aim at a cliff &amp; click — or hold <kbd>E</kbd> for a <strong>Straight Dismantle Slice</strong>'
+          ? 'Click repeatedly to <strong>Multi-Chop</strong> buildings, trees, warriors &amp; the sky — hold <kbd>E</kbd> for Triple Cleave'
           : 'Hold <kbd>E</kbd> (or 2-Hand Mid Pinch) to <strong>Straight Slice</strong> your room';
     } else if (!progress.surfaceDamaged) {
       this.cueText.innerHTML =

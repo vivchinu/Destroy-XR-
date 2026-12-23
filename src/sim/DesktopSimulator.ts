@@ -336,7 +336,7 @@ export class DesktopSimulator {
   }
 
   public releaseWindSlash(launch: boolean, customDir?: THREE.Vector3): void {
-    const power = Math.min(1, Math.max(0.75, this.windChargeTime / 0.5));
+    const power = Math.min(1, Math.max(0.55, this.windChargeTime / 0.45));
     this.windCharging = false;
     this.windChargeTime = 0;
 
@@ -351,8 +351,8 @@ export class DesktopSimulator {
 
     if (launch) {
       this.callbacks.onWindSlash(mid, dir, span, power);
-      this.windSlashAnim = 0.42;
-      this.addImpactImpulse(0.55);
+      this.windSlashAnim = 0.34;
+      this.addImpactImpulse(0.45);
     }
   }
 
@@ -361,7 +361,7 @@ export class DesktopSimulator {
     this.startWindCharge();
     window.setTimeout(() => {
       if (this.windCharging) this.releaseWindSlash(true, lockedDir);
-    }, 220);
+    }, 115);
   }
 
   public startQuakeCharge(): void {

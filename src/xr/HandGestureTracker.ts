@@ -479,20 +479,20 @@ export class HandGestureTracker {
         );
         this.windChargeTime = 0;
         this.windWasCharging = false;
-        this.windCooldown = 0.55;
+        this.windCooldown = 0.2;
       }
     } else if (this.windWasCharging) {
       const chargeRatio = Math.min(1, this.windChargeTime / 0.6);
       events.onWindChargeUpdate(false, 0, this.lastWindOrigin, this.frameState.twoHandSpan, this.lastWindDir);
-      if (this.windChargeTime >= 0.14) {
-        this.pulseHaptics('both', 0.85, 110);
+      if (this.windChargeTime >= 0.12) {
+        this.pulseHaptics('both', 0.85, 90);
         events.onWindSlashRelease(
           this.lastWindOrigin.clone(),
           this.lastWindDir.clone(),
           this.lastWindAxis.clone(),
           Math.max(0.65, chargeRatio)
         );
-        this.windCooldown = 0.48;
+        this.windCooldown = 0.18;
       }
       this.windChargeTime = 0;
       this.windWasCharging = false;

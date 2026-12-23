@@ -302,24 +302,26 @@ export class AnimeVFXSystem {
       });
     }
 
-    // 4. Quake Fist Charge Aura Orb
+    // 4. Stylized Quake Fist Charge Aura (crisp anime energy sphere + crackling arcs — ZERO rings!)
     this.quakeCoreMesh = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(0.11, 1),
+      new THREE.IcosahedronGeometry(0.085, 1),
       new THREE.MeshBasicMaterial({
         color: 0xffffff,
         transparent: true,
+        opacity: 0.88
+      })
+    );
+    const arcPositions = new Float32Array(8 * 3 * 2 * 3);
+    const arcGeo = new THREE.BufferGeometry();
+    arcGeo.setAttribute('position', new THREE.BufferAttribute(arcPositions, 3));
+    this.quakeRingMesh = new THREE.LineSegments(
+      arcGeo,
+      new THREE.LineBasicMaterial({
+        color: 0x52e5ff,
+        transparent: true,
         opacity: 0.92
       })
-    );
-    this.quakeRingMesh = new THREE.Mesh(
-      new THREE.TorusGeometry(0.18, 0.014, 8, 24),
-      new THREE.MeshBasicMaterial({
-        color: 0xff3b5c,
-        transparent: true,
-        opacity: 0.85,
-        blending: THREE.AdditiveBlending
-      })
-    );
+    ) as unknown as THREE.Mesh;
     this.quakeChargeGroup.add(this.quakeCoreMesh, this.quakeRingMesh);
     this.quakeChargeGroup.visible = false;
     this.vfxGroup.add(this.quakeChargeGroup);
@@ -355,13 +357,34 @@ export class AnimeVFXSystem {
     this.quakeChargeGroup.visible = active;
     if (!active) return;
     this.quakeChargeGroup.position.copy(pos);
-    const s = 0.45 + ratio * 1.35;
+    const s = 0.48 + ratio * 1.25;
     this.quakeChargeGroup.scale.setScalar(s);
-    const ringMat = this.quakeRingMesh.material as THREE.MeshBasicMaterial;
-    // Color transitions Cyan -> Ember Gold -> Crimson as charge reaches 100%
-    if (ratio < 0.5) ringMat.color.setHex(0x47e2ff);
-    else if (ratio < 0.85) ringMat.color.setHex(0xffa63d);
-    else ringMat.color.setHex(0xff2855);
+    const arcMat = this.quakeRingMesh.material as THREE.LineBasicMaterial;
+    if (ratio < 0.5) arcMat.color.setHex(0x47e2ff);
+    else if (ratio < 0.85) arcMat.color.setHex(0xffa63d);
+    else arcMat.color.setHex(0xff2855);
+
+    const posAttr = this.quakeRingMesh.geometry.attributes.position as THREE.BufferAttribute;
+    let idx = 0;
+    for (let b = 0; b < 8; b++) {
+      const a = (b / 8) * Math.PI * 2 + Math.random() * 0.5;
+      const elev = (Math.random() - 0.5) * 1.4;
+      let cx = Math.cos(a) * 0.07;
+      let cy = Math.sin(elev) * 0.07;
+      let cz = Math.sin(a) * 0.07;
+      for (let seg = 1; seg <= 3; seg++) {
+        const r = 0.08 + seg * (0.055 + ratio * 0.035);
+        const nx = Math.cos(a + (Math.random() - 0.5) * 0.55) * r;
+        const ny = Math.sin(elev + (Math.random() - 0.5) * 0.55) * r;
+        const nz = Math.sin(a + (Math.random() - 0.5) * 0.55) * r;
+        posAttr.setXYZ(idx++, cx, cy, cz);
+        posAttr.setXYZ(idx++, nx, ny, nz);
+        cx = nx;
+        cy = ny;
+        cz = nz;
+      }
+    }
+    posAttr.needsUpdate = true;
   }
 
   /**
