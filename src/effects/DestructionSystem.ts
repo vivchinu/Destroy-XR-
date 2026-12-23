@@ -1123,6 +1123,15 @@ export class DestructionSystem {
     }
   }
 
+  /** Emits a dramatic burst of GPU-instanced boulders & sparks for Quake Fist and Hollow explosions. */
+  public spawnExplosionRubble(origin: THREE.Vector3, count = 24, colorHex = 0xff6230): void {
+    const upNorm = new THREE.Vector3(0, 0.75, 0.35).normalize();
+    this.spawnDebrisBurst(origin, upNorm, count, false, false);
+    this.spawnSparkBurst(origin, upNorm, 26, colorHex);
+    this.spawnDustBurst(origin, upNorm, 10);
+    this.triggerImpactFlash(origin, colorHex, 6.2, 0.28);
+  }
+
   /**
    * Zero-allocation high-frequency update stepping all GPU-instanced pools,
    * dynamic flashes, shockwaves, secondary crumbling trickles, and Black Hole
@@ -1133,8 +1142,16 @@ export class DestructionSystem {
     elapsedTime: number,
     blackHolePos: THREE.Vector3 | null,
     blackHolePull = 0,
-    onImpact?: (surface: RoomSurface) => void
+    onImpact?: (surface: RoomSurface) => void,
+    openWorld = false,
+    customRaycast?: (
+      origin: THREE.Vector3,
+      direction: THREE.Vector3,
+      maxDist: number
+    ) => { surface: RoomSurface; point: THREE.Vector3; normal: THREE.Vector3; distance: number } | null
   ): void {
+    const rayFn = customRaycast ?? ((o, d, dist) => this.room.raycastSurfaces(o, d, dist));
+
     // 1. Update parallax breach & cooling straight-slice shader uniforms
     for (let i = 0; i < this.breachMaterials.length; i++) {
       this.breachMaterials[i].uniforms.uTime.value = elapsedTime;
@@ -1194,7 +1211,7 @@ export class DestructionSystem {
       p.age += dt;
       const speed = p.vel.length();
       _v1.copy(p.vel).divideScalar(Math.max(0.001, speed));
-      const hit = this.room.raycastSurfaces(p.pos, _v1, speed * dt + 0.16);
+      const hit = rayFn(p.pos, _v1, speed * dt + 0.25);
 
       if (hit) {
         this.damageSurface(hit.surface, hit.point, hit.normal, 1.0);
@@ -1218,8 +1235,8 @@ export class DestructionSystem {
     if (projDirty) this.projectileInst.instanceMatrix.needsUpdate = true;
 
     // 6. Update GPU-instanced Concrete & Glass debris pools
-    this.stepDebrisPool(this.concreteSlots, this.concreteInst, false, dt, blackHolePos, blackHolePull, onImpact);
-    this.stepDebrisPool(this.glassSlots, this.glassInst, true, dt, blackHolePos, blackHolePull, onImpact);
+    this.stepDebrisPool(this.concreteSlots, this.concreteInst, false, dt, blackHolePos, blackHolePull, openWorld, rayFn, onImpact);
+    this.stepDebrisPool(this.glassSlots, this.glassInst, true, dt, blackHolePos, blackHolePull, openWorld, rayFn, onImpact);
 
     // 7. Update GPU-instanced Dust plumes
     let dustDirty = false;
@@ -1274,6 +1291,12 @@ export class DestructionSystem {
     dt: number,
     blackHolePos: THREE.Vector3 | null,
     blackHolePull: number,
+    openWorld: boolean,
+    rayFn: (
+      origin: THREE.Vector3,
+      direction: THREE.Vector3,
+      maxDist: number
+    ) => { surface: RoomSurface; point: THREE.Vector3; normal: THREE.Vector3; distance: number } | null,
     onImpact?: (surface: RoomSurface) => void
   ): void {
     const { floorY, height: ceilingY, minX, maxX, minZ, maxZ } = this.room.roomBounds;
@@ -1307,11 +1330,10 @@ export class DestructionSystem {
           continue;
         }
       } else {
-        // Thrown debris can shatter windows & crack walls on contact!
         if (d.thrownWeapon && d.vel.lengthSq() > 6.5) {
           const speed = d.vel.length();
           _v3.copy(d.vel).divideScalar(speed);
-          const impact = this.room.raycastSurfaces(d.pos, _v3, speed * dt + d.radius * 2.2);
+          const impact = rayFn(d.pos, _v3, speed * dt + d.radius * 2.2);
           if (impact) {
             d.thrownWeapon = false;
             this.damageSurface(impact.surface, impact.point, impact.normal, 0.72);
@@ -1326,8 +1348,9 @@ export class DestructionSystem {
         d.rot.y += d.angVel.y * dt;
         d.rot.z += d.angVel.z * dt;
 
-        if (d.pos.y < floorY + d.radius) {
-          d.pos.y = floorY + d.radius;
+        const activeFloor = openWorld ? 0 : floorY;
+        if (d.pos.y < activeFloor + d.radius) {
+          d.pos.y = activeFloor + d.radius;
           const speed = Math.abs(d.vel.y);
           if (speed > 1.3 && d.bounces < 2) {
             this.sound.playDebrisBounce(d.pos, speed / 5.5, isGlass);
@@ -1339,23 +1362,26 @@ export class DestructionSystem {
           d.bounces++;
           d.thrownWeapon = false;
         }
-        if (d.pos.y > ceilingY - d.radius) {
-          d.pos.y = ceilingY - d.radius;
-          d.vel.y = -Math.abs(d.vel.y) * 0.45;
-        }
-        if (d.pos.x < minX + d.radius) {
-          d.pos.x = minX + d.radius;
-          d.vel.x = Math.abs(d.vel.x) * 0.5;
-        } else if (d.pos.x > maxX - d.radius) {
-          d.pos.x = maxX - d.radius;
-          d.vel.x = -Math.abs(d.vel.x) * 0.5;
-        }
-        if (d.pos.z < minZ + d.radius) {
-          d.pos.z = minZ + d.radius;
-          d.vel.z = Math.abs(d.vel.z) * 0.5;
-        } else if (d.pos.z > maxZ - d.radius) {
-          d.pos.z = maxZ - d.radius;
-          d.vel.z = -Math.abs(d.vel.z) * 0.5;
+
+        if (!openWorld) {
+          if (d.pos.y > ceilingY - d.radius) {
+            d.pos.y = ceilingY - d.radius;
+            d.vel.y = -Math.abs(d.vel.y) * 0.45;
+          }
+          if (d.pos.x < minX + d.radius) {
+            d.pos.x = minX + d.radius;
+            d.vel.x = Math.abs(d.vel.x) * 0.5;
+          } else if (d.pos.x > maxX - d.radius) {
+            d.pos.x = maxX - d.radius;
+            d.vel.x = -Math.abs(d.vel.x) * 0.5;
+          }
+          if (d.pos.z < minZ + d.radius) {
+            d.pos.z = minZ + d.radius;
+            d.vel.z = Math.abs(d.vel.z) * 0.5;
+          } else if (d.pos.z > maxZ - d.radius) {
+            d.pos.z = maxZ - d.radius;
+            d.vel.z = -Math.abs(d.vel.z) * 0.5;
+          }
         }
       }
 

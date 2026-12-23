@@ -20,11 +20,14 @@ export type SemanticSurfaceType =
  * voice commands, 3D wrist dock, or desktop simulator controls.
  */
 export type PowerMode =
+  | 'wind-slash'
+  | 'quake'
   | 'shoot'
   | 'grab'
   | 'portal'
-  | 'wind-slash'
   | 'black-hole';
+
+export type WorldArena = 'anime-island' | 'room-ar';
 
 /**
  * High-level lifecycle of the Destroy XR experience.

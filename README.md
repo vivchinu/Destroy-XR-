@@ -1,6 +1,6 @@
-# Destroy XR — Meta Quest 3 WebXR Spatial Destruction Experience
+# Destroy XR — Meta Quest 3 Anime Island & Room AR WebXR Experience
 
-A **Meta Quest 3 WebXR Mixed Reality (`immersive-ar`)** experience built with Three.js, TypeScript, and WebXR Scene Understanding (`hand-tracking`, `plane-detection`, `mesh-detection`, `anchors`). Includes a full interactive **3D Architectural Room Sandbox** so you can also preview and test every feature on desktop browsers.
+A **Meta Quest 3 WebXR (`immersive-vr` + `immersive-ar`)** anime & spatial destruction experience built with Three.js, TypeScript, custom GLSL shaders, and WebXR Scene Understanding (`hand-tracking`, `plane-detection`, `mesh-detection`, `anchors`). Seamlessly switch with one click between the cel-shaded daytime **Anime Island** (procedural rocky cliffs, crimson Torii gate, blue-roofed Japanese Dojo, and first-person ink-outlined Sorcerer hands) and **My Room (Spatial AR)** passthrough room destruction — fully playable on both **Meta Quest 3** and desktop browsers.
 
 ## Live Hosted Experience (HTTPS — Ready for Meta Quest 3 Browser)
 
@@ -10,21 +10,19 @@ Open directly inside **Meta Quest Browser** (or any desktop browser):
 
 ## Features
 
-- **Meta Quest 3 Hand Tracking (25-Joint `XRHand`) & Spatial Anchors**
-  - **Index-Finger Pinch**: Shoot kinetic energy pulses that blast material-specific fractures into walls, windows, ceilings, floors, and furniture.
-  - **Fist Grab ("Rack Things Out")**: Rip chunks directly off walls/furniture, grab loose debris or studio props, and hurl them across the room.
-  - **Ring-Finger Pinch**: Open stereoscopic parallax **Dimensional Portals** anchored to real-world surfaces (with Meta Quest Persistent Anchor support).
-  - **Two-Hand Middle-Finger Pinch + Flick (`/ah/` Wind Cleave Slash)**: Pinch thumb + middle finger on **both hands simultaneously** to charge swirling vacuum wind ribbons between your hands, then flick/release to launch a razor crescent Wind Slash blade that cuts across multiple walls, windows, and ceilings at once.
-  - **Left Palm Face-Up**: Unfurls a 3D interactive **Palm Command Dock** in MR space (poke buttons with your right index finger).
-- **Natural Voice Commands & Semantic Surface Destruction**
-  - Say **"Crack the window"** → spiderweb glass fractures + falling refractive glass shards.
-  - Say **"Destroy my wall"** → stereoscopic parallax broken-concrete depth cavities + tumbling rubble.
-  - Say **"Destroy my ceiling"** → overhead slab collapse opening into a twilight starfield + cascading plaster debris.
-  - Say **"Open portal"**, **"Wind slash"**, **"Wreck everything"**, **"Black hole"**, or **"Restore room"**.
-- **Black Hole 360° Room Scan & Floating Space Finale**
-  - Hold both open palms facing each other (or say **"Black hole"** / press `B`) to ignite a gravitational singularity with a relativistic accretion disk.
-  - Sweeps a **360° LiDAR scan wave** across your room, captures a live 360° panoramic room snapshot (via `CubeCamera` + optional `getUserMedia` camera blend), spirals all debris & portals inward, and **sinks your entire 360° room sphere** into the singularity.
-  - Leaves you peacefully **floating inside a 360° cosmic nebula world** surrounded by weightless room echoes — with a one-tap / spoken **"Restore room"** reset.
+- **Dual Arenas — 1-Click Switch (`ARENA: ANIME ISLAND` ↔ `ARENA: MY ROOM (AR)`)**
+  - **Cel-Shaded Anime Island**: Daytime anime sky with stylized layered clouds, faceted ink-outlined cliffs, crimson Torii gate, Japanese Dojo pavilion, and a **`NEW ISLAND`** procedural seed generator (`N`).
+  - **My Room (Spatial AR)**: Meta Quest 3 color passthrough with `plane-detection`, `mesh-detection`, 3D LiDAR scan wave, Spatial Anchor pulse pins, and a desktop 3D Room Sandbox fallback.
+- **Anime Powers, Sorcerer Hands & Meta Quest 3 Hand Tracking (25-Joint `XRHand`)**
+  - **Dismantle Straight Slice (`/ah/` Two-Hand Middle-Finger Pinch + Flick)**: Pinch thumb + middle finger on **both hands** to charge glowing wind ribbons, then release for a razor-straight cleave blade with a monochrome **Manga Impact Frame** that physically shears 3D mountain tiers, Dojo roofs, and room walls.
+  - **Quake Fist (`Closed-Fist Charge` + Starburst)**: Hold a closed fist (or `F` on desktop) to fill the bottom **`CHARGE`** meter, then punch/release to detonate a jagged comic starburst, lightning arcs, and a cel-shaded cartoon fireball with puffy ink-outlined smoke.
+  - **Hollow Energy Pinch (Index-Finger Pinch)**: Flick-fire cracking energy orbs that blast cliffs, temple walls, and room surfaces.
+  - **Dimensional Portals (Ring-Finger Pinch)**: Open stereoscopic parallax portals anchored to cliffs, dojo walls, or real-world surfaces (with Meta Quest Persistent Anchor support).
+  - **Left Palm Face-Up**: Unfurls a 3D interactive **Palm Command Dock** in XR space.
+- **Natural Voice Commands & Semantic Room Destruction**
+  - Say **"Crack the window"**, **"Destroy my wall"**, **"Destroy my ceiling"**, **"Open portal"**, **"Wind slash"**, **"Wreck everything"**, **"Black hole"**, or **"Restore room"**.
+- **Black Hole 360° World Scan & Floating Space Finale**
+  - Hold both open palms facing each other (or say **"Black hole"** / press `B`) to sweep a **360° LiDAR scan**, capture a live 360° cubemap snapshot of the island or room, sink the entire 360° world into the singularity, and float inside a 360° cosmic nebula.
 
 ## Running Locally & on Meta Quest 3
 
@@ -32,16 +30,16 @@ Open directly inside **Meta Quest Browser** (or any desktop browser):
 npm install
 ```
 
-### Option A: Desktop 3D Room Sandbox (HTTP)
+### Option A: Desktop Browser Sandbox (HTTP)
 
 ```bash
 npm run dev
 ```
 
 Open `http://localhost:5173` in Chrome/Edge/Firefox.
-- **Drag** mouse to look 360° · **`WASD`** to walk · **Click** to fire active power
-- Hold & release **`E`** for the Two-Hand Middle-Finger Wind Slash
-- Press **`1`** (Crack Window), **`2`** (Destroy Wall), **`3`** (Collapse Ceiling), **`B`** (Black Hole 360° Finale), **`R`** (Restore Room)
+- **Drag** mouse to look 360° · **`WASD`** to walk · **Click** any cliff, Dojo, or wall to fire active power directly along the cursor ray
+- Hold & release **`E`** for Straight Dismantle Slice (move mouse horizontally to tilt cut angle) · Hold & release **`F`** for Closed-Fist Quake Charge
+- Press **`N`** (`NEW ISLAND`), **`1`** (Crack Window), **`2`** (Destroy Wall), **`3`** (Collapse Ceiling), **`B`** (Black Hole 360° Finale), **`R`** (Restore)
 
 ### Option B: Meta Quest 3 over Wi-Fi LAN (HTTPS Required for WebXR)
 

@@ -74,25 +74,33 @@ export class XRSessionManager {
    */
   public async startSession(
     renderer: THREE.WebGLRenderer,
-    callbacks: XRSessionCallbacks
+    callbacks: XRSessionCallbacks,
+    preferredMode: 'immersive-ar' | 'immersive-vr' = 'immersive-ar'
   ): Promise<boolean> {
     if (!navigator.xr) {
-      callbacks.onStatus('WebXR is not available in this browser — launching interactive 3D Room Sandbox.');
+      callbacks.onStatus('WebXR not detected — launching interactive 3D Experience.');
       return false;
     }
 
     const arSupported = await navigator.xr.isSessionSupported('immersive-ar').catch(() => false);
-    const vrSupported = !arSupported
-      ? await navigator.xr.isSessionSupported('immersive-vr').catch(() => false)
-      : false;
+    const vrSupported = await navigator.xr.isSessionSupported('immersive-vr').catch(() => false);
 
     if (!arSupported && !vrSupported) {
-      callbacks.onStatus('No XR headset detected — launching interactive 3D Room Sandbox.');
+      callbacks.onStatus('No XR headset detected — launching interactive 3D Experience.');
       return false;
     }
 
-    const mode: XRSessionMode = arSupported ? 'immersive-ar' : 'immersive-vr';
-    const optionalFeatures = arSupported
+    let mode: XRSessionMode;
+    if (preferredMode === 'immersive-vr' && vrSupported) {
+      mode = 'immersive-vr';
+    } else if (preferredMode === 'immersive-ar' && arSupported) {
+      mode = 'immersive-ar';
+    } else {
+      mode = arSupported ? 'immersive-ar' : 'immersive-vr';
+    }
+
+    const isAR = mode === 'immersive-ar';
+    const optionalFeatures = isAR
       ? [
           'local-floor',
           'bounded-floor',
@@ -112,7 +120,7 @@ export class XRSessionManager {
       })) as QuestXRSession;
 
       this.session = session;
-      this.isARSession = arSupported;
+      this.isARSession = isAR;
       this.roomCaptureAttempted = false;
       this.sessionStartTime = performance.now();
 
@@ -126,11 +134,11 @@ export class XRSessionManager {
       });
 
       callbacks.onStatus(
-        arSupported
-          ? 'Meta Quest 3 Passthrough MR active — scanning room planes, meshes & spatial anchors.'
-          : 'Immersive VR session active — using procedural destructible room.'
+        isAR
+          ? 'Meta Quest 3 Passthrough MR active — scanning room planes & spatial anchors.'
+          : 'Meta Quest 3 Immersive VR active — cel-shaded Anime Island ready.'
       );
-      callbacks.onSessionStart(session, arSupported);
+      callbacks.onSessionStart(session, isAR);
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

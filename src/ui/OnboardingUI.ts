@@ -1,18 +1,21 @@
-import type { OnboardingProgress, PowerMode, XRCapabilities } from '../types/xr';
+import type { OnboardingProgress, PowerMode, WorldArena, XRCapabilities } from '../types/xr';
 
 export interface OnboardingUICallbacks {
   onEnterXR: (options: { enableVoice: boolean; enableCamera: boolean }) => void;
   onEnterSandbox: (options: { enableVoice: boolean; enableCamera: boolean }) => void;
   onSelectMode: (mode: PowerMode) => void;
+  onToggleArena: () => void;
+  onToggleHands: () => boolean;
+  onNewIslandOrRestore: () => void;
   onSemanticCommand: (cmd: 'crack-window' | 'destroy-wall' | 'destroy-ceiling' | 'restore-room' | 'rescan-room') => void;
   onToggleVoice: () => void;
   onToggleMute: () => void;
 }
 
 /**
- * Manages the Launch Studio overlay, accessible 4-step `<dialog>` onboarding,
- * slim single-line Smart Onboarding Cue pill, zero-thrash reticle readout,
- * and streamlined single-row floating spatial dock.
+ * Manages the Launch Studio, reel-inspired high-contrast HUD
+ * (`HAND CONTROL: ON`, `NEW ISLAND`, `ARENA: ANIME ISLAND` <-> `MY ROOM (AR)`),
+ * live bottom `CHARGE` bar, single-line Smart Cue, and 4-step Onboarding Dialog.
  */
 export class OnboardingUI {
   private launchScreen = document.getElementById('launch-screen') as HTMLElement;
@@ -30,17 +33,24 @@ export class OnboardingUI {
   private btnEnterXr = document.getElementById('btn-enter-xr') as HTMLButtonElement;
   private btnEnterSandbox = document.getElementById('btn-enter-sandbox') as HTMLButtonElement;
   private btnHudXr = document.getElementById('btn-hud-xr') as HTMLButtonElement;
+  private btnArenaSwitch = document.getElementById('btn-arena-switch') as HTMLButtonElement;
+  private arenaLabel = document.getElementById('arena-label') as HTMLElement;
+  private btnHandToggle = document.getElementById('btn-hand-toggle') as HTMLButtonElement;
+  private btnNewIsland = document.getElementById('btn-new-island') as HTMLButtonElement;
   private btnScanRoom = document.getElementById('btn-scan-room') as HTMLButtonElement;
   private btnVoiceToggle = document.getElementById('btn-voice-toggle') as HTMLButtonElement;
   private voiceLabel = document.getElementById('voice-label') as HTMLElement;
   private btnMuteToggle = document.getElementById('btn-mute-toggle') as HTMLButtonElement;
-  private btnRestoreRoom = document.getElementById('btn-restore-room') as HTMLButtonElement;
   private btnFinaleRestore = document.getElementById('btn-finale-restore') as HTMLButtonElement;
 
-  private hudModeBadge = document.getElementById('hud-mode-badge') as HTMLElement;
+  private roomQuickDivider = document.getElementById('room-quick-divider') as HTMLElement;
+  private roomQuickGroup = document.getElementById('room-quick-group') as HTMLElement;
+
   private hudAnchorCount = document.getElementById('hud-anchor-count') as HTMLElement;
   private reticleRing = document.getElementById('reticle-ring') as HTMLElement;
   private reticleTarget = document.getElementById('reticle-target') as HTMLElement;
+  private chargeMeter = document.getElementById('charge-meter') as HTMLElement;
+  private chargeLabel = document.getElementById('charge-label') as HTMLElement;
   private toastBanner = document.getElementById('toast-banner') as HTMLElement;
   private finaleBanner = document.getElementById('finale-banner') as HTMLElement;
 
@@ -111,11 +121,18 @@ export class OnboardingUI {
     this.btnEnterXr.addEventListener('click', () => this.callbacks.onEnterXR(getOptions()));
     this.btnHudXr.addEventListener('click', () => this.callbacks.onEnterXR(getOptions()));
     this.btnEnterSandbox.addEventListener('click', () => this.callbacks.onEnterSandbox(getOptions()));
+    this.btnArenaSwitch.addEventListener('click', () => this.callbacks.onToggleArena());
+    this.btnNewIsland.addEventListener('click', () => this.callbacks.onNewIslandOrRestore());
     this.btnScanRoom.addEventListener('click', () => this.callbacks.onSemanticCommand('rescan-room'));
+
+    this.btnHandToggle.addEventListener('click', () => {
+      const isOn = this.callbacks.onToggleHands();
+      this.btnHandToggle.setAttribute('aria-pressed', String(isOn));
+      this.btnHandToggle.textContent = isOn ? 'HAND CONTROL: ON' : 'HAND CONTROL: OFF';
+    });
 
     this.btnVoiceToggle.addEventListener('click', () => this.callbacks.onToggleVoice());
     this.btnMuteToggle.addEventListener('click', () => this.callbacks.onToggleMute());
-    this.btnRestoreRoom.addEventListener('click', () => this.callbacks.onSemanticCommand('restore-room'));
     this.btnFinaleRestore.addEventListener('click', () => this.callbacks.onSemanticCommand('restore-room'));
 
     this.btnDismissMission.addEventListener('click', () => {
@@ -159,41 +176,30 @@ export class OnboardingUI {
       slide.hidden = i !== stepIndex;
     });
     this.btnObPrev.disabled = stepIndex === 0;
-    this.btnObNext.textContent = stepIndex === this.slides.length - 1 ? 'Start Destroying' : 'Next';
+    this.btnObNext.textContent = stepIndex === this.slides.length - 1 ? 'Enter World' : 'Next';
     this.obCounter.textContent = `Step ${stepIndex + 1} of ${this.slides.length}`;
     this.obProgress.setAttribute('aria-valuenow', String(stepIndex + 1));
     this.obProgress.style.setProperty('--step-ratio', String((stepIndex + 1) / this.slides.length));
   }
 
   public applyCapabilities(caps: XRCapabilities): void {
-    if (caps.supportsImmersiveAR) {
-      this.capXr.textContent = caps.isQuestBrowser ? 'Quest 3 AR Ready' : 'WebXR AR Ready';
+    if (caps.supportsImmersiveAR || caps.supportsImmersiveVR) {
+      this.capXr.textContent = caps.isQuestBrowser ? 'Quest 3 VR & AR Ready' : 'WebXR Ready';
       this.capXr.dataset.state = 'ready';
-      this.btnEnterXr.textContent = 'Enter Mixed Reality (Quest 3)';
-      this.btnHudXr.hidden = false;
-    } else if (caps.supportsImmersiveVR) {
-      this.capXr.textContent = 'WebXR VR Ready';
-      this.capXr.dataset.state = 'ready';
-      this.btnEnterXr.textContent = 'Enter Immersive VR';
+      this.btnEnterXr.textContent = 'Enter Meta Quest 3 WebXR';
       this.btnHudXr.hidden = false;
     } else {
-      this.capXr.textContent = 'Desktop Sandbox';
+      this.capXr.textContent = 'Desktop 3D Ready';
       this.capXr.dataset.state = 'fallback';
-      this.btnEnterXr.classList.remove('btn-primary');
-      this.btnEnterXr.classList.add('btn-secondary');
-      this.btnEnterSandbox.classList.remove('btn-secondary');
-      this.btnEnterSandbox.classList.add('btn-primary');
-      this.launchStatus.textContent = caps.isSecureContext
-        ? 'No headset detected here — launch the interactive 3D Room Sandbox now, or open this HTTPS URL in Meta Quest Browser.'
-        : 'WebXR requires HTTPS on Quest 3 (`npm run dev:quest`). The 3D Room Sandbox is ready right here.';
+      this.btnEnterXr.textContent = 'Enter Quest 3 XR (Headset)';
     }
 
     this.capAnchors.textContent = caps.supportsImmersiveAR
-      ? 'Planes · Meshes · Anchors'
-      : 'Spatial Anchor Sim';
+      ? 'Anime VR · Spatial AR'
+      : 'Anime Island · Room Sim';
     this.capAnchors.dataset.state = caps.supportsImmersiveAR ? 'ready' : 'fallback';
 
-    this.capVoice.textContent = caps.hasSpeechRecognition ? 'Web Speech Ready' : 'Gesture & Dock Mode';
+    this.capVoice.textContent = caps.hasSpeechRecognition ? '25-Joint + Voice' : '25-Joint Hands';
     this.capVoice.dataset.state = caps.hasSpeechRecognition ? 'ready' : 'fallback';
     if (!caps.hasSpeechRecognition) {
       this.optVoice.checked = false;
@@ -201,10 +207,19 @@ export class OnboardingUI {
     }
   }
 
-  public enterActiveView(modeLabel: string): void {
+  public enterActiveView(arena: WorldArena): void {
     this.launchScreen.hidden = true;
     this.activeHud.hidden = false;
-    this.hudModeBadge.textContent = modeLabel;
+    this.setArenaUI(arena);
+  }
+
+  public setArenaUI(arena: WorldArena): void {
+    const isIsland = arena === 'anime-island';
+    this.arenaLabel.textContent = isIsland ? 'ARENA: ANIME ISLAND' : 'ARENA: MY ROOM (AR)';
+    this.btnNewIsland.textContent = isIsland ? 'NEW ISLAND' : 'RESTORE ROOM';
+    this.btnScanRoom.hidden = isIsland;
+    this.roomQuickDivider.hidden = isIsland;
+    this.roomQuickGroup.hidden = isIsland;
   }
 
   public showLaunchView(status?: string): void {
@@ -224,6 +239,14 @@ export class OnboardingUI {
       btn.setAttribute('aria-pressed', String(match));
     });
     this.reticleRing.dataset.mode = mode;
+  }
+
+  /** Shows and smoothly animates the reel-inspired bottom-center CHARGE bar! */
+  public setChargeMeter(visible: boolean, ratio: number, label = 'CHARGE'): void {
+    this.chargeMeter.hidden = !visible;
+    if (!visible) return;
+    this.chargeLabel.textContent = label;
+    this.chargeMeter.style.setProperty('--charge', String(Math.max(0.04, Math.min(1, ratio))));
   }
 
   public setTargetReadout(text: string): void {
@@ -246,27 +269,30 @@ export class OnboardingUI {
     this.btnMuteToggle.textContent = muted ? 'Muted' : 'Audio';
   }
 
-  /**
-   * Updates the 5 sleek progress dots AND dynamically prompts only the next
-   * uncompleted move in one clean line.
-   */
-  public updateProgress(progress: OnboardingProgress): void {
+  public updateProgress(progress: OnboardingProgress, arena: WorldArena = 'anime-island'): void {
     document.getElementById('step-room')?.setAttribute('data-done', String(progress.roomLocked));
+    document.getElementById('step-wind')?.setAttribute('data-done', String(progress.windSlashed));
     document.getElementById('step-damage')?.setAttribute('data-done', String(progress.surfaceDamaged));
     document.getElementById('step-portal')?.setAttribute('data-done', String(progress.portalOpened));
-    document.getElementById('step-wind')?.setAttribute('data-done', String(progress.windSlashed));
     document.getElementById('step-blackhole')?.setAttribute('data-done', String(progress.blackHoleTriggered));
 
-    if (!progress.surfaceDamaged) {
-      this.cueText.innerHTML = 'Next: Click a surface or tap <strong>Window / Wall / Ceiling</strong>';
+    if (!progress.windSlashed) {
+      this.cueText.innerHTML =
+        arena === 'anime-island'
+          ? 'Aim at a cliff &amp; click — or hold <kbd>E</kbd> for a <strong>Straight Dismantle Slice</strong>'
+          : 'Hold <kbd>E</kbd> (or 2-Hand Mid Pinch) to <strong>Straight Slice</strong> your room';
+    } else if (!progress.surfaceDamaged) {
+      this.cueText.innerHTML =
+        'Hold <kbd>F</kbd> (or select <strong>Quake Fist</strong>) to fill CHARGE &amp; shatter the valley';
     } else if (!progress.portalOpened) {
-      this.cueText.innerHTML = 'Next: Select <strong>Portal</strong> &amp; click any wall to anchor a rift';
-    } else if (!progress.windSlashed) {
-      this.cueText.innerHTML = 'Next: Hold &amp; release <kbd>E</kbd> (or tap <strong>Slice</strong>) for a razor-straight Wind Slice';
+      this.cueText.innerHTML = 'Select <strong>Portal</strong> &amp; click any cliff or wall to anchor a rift';
     } else if (!progress.blackHoleTriggered) {
-      this.cueText.innerHTML = 'Finale: Tap <strong>Black Hole</strong> (or press <kbd>B</kbd>) to 360°-scan &amp; sink your room';
+      this.cueText.innerHTML = 'Press <kbd>B</kbd> (or tap <strong>Black Hole</strong>) to 360°-scan &amp; sink into space';
     } else {
-      this.cueText.innerHTML = 'All spatial powers mastered — wreck freely or hit <strong>Scan Room</strong>';
+      this.cueText.innerHTML =
+        arena === 'anime-island'
+          ? 'All moves mastered — tap <strong>NEW ISLAND</strong> or switch to <strong>MY ROOM (AR)</strong>'
+          : 'All moves mastered — tap <strong>Scan Room</strong> or switch to <strong>ANIME ISLAND</strong>';
     }
   }
 
@@ -274,7 +300,7 @@ export class OnboardingUI {
     this.finaleBanner.hidden = !visible;
   }
 
-  public showToast(message: string, durationMs = 3000): void {
+  public showToast(message: string, durationMs = 2800): void {
     this.toastBanner.textContent = message;
     this.toastBanner.hidden = false;
     this.announcer.textContent = message;

@@ -467,6 +467,80 @@ export class SoundEngine {
     ring.stop(now + 0.45);
   }
 
+  /** Massive Whitebeard-style Quake Fist air-shatter + bass drop + anime boom. */
+  public playQuakeBoom(position?: THREE.Vector3): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+
+    const now = this.ctx.currentTime;
+    const dest = this.createPanner(position);
+
+    // 1. Glass/air crack snap on hitstop beat
+    const crack = this.ctx.createBufferSource();
+    crack.buffer = this.noiseBuffer;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(2400, now);
+    const cGain = this.ctx.createGain();
+    cGain.gain.setValueAtTime(0.55, now);
+    cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    crack.connect(hp).connect(cGain).connect(dest);
+    crack.start(now);
+    crack.stop(now + 0.18);
+
+    // 2. Massive sub-bass anime impact drop
+    const sub = this.ctx.createOscillator();
+    const sGain = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(165, now + 0.02);
+    sub.frequency.exponentialRampToValueAtTime(26, now + 0.72);
+    sGain.gain.setValueAtTime(0.75, now + 0.02);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.78);
+    sub.connect(sGain).connect(dest);
+    sub.start(now + 0.02);
+    sub.stop(now + 0.82);
+
+    // 3. Shockwave rumble burst
+    const roar = this.ctx.createBufferSource();
+    roar.buffer = this.noiseBuffer;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1400, now + 0.03);
+    lp.frequency.exponentialRampToValueAtTime(180, now + 0.85);
+    const rGain = this.ctx.createGain();
+    rGain.gain.setValueAtTime(0.55, now + 0.03);
+    rGain.gain.exponentialRampToValueAtTime(0.001, now + 0.92);
+    roar.connect(lp).connect(rGain).connect(dest);
+    roar.start(now + 0.03);
+    roar.stop(now + 0.96);
+  }
+
+  /** Crisp electric finger-flick Hollow Energy Orb release snap. */
+  public playHollowSnap(position?: THREE.Vector3): void {
+    this.unlock();
+    if (!this.ctx || !this.masterGain) return;
+
+    const now = this.ctx.currentTime;
+    const dest = this.createPanner(position);
+
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(1280, now);
+    osc.frequency.exponentialRampToValueAtTime(160, now + 0.24);
+
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1600, now);
+    bp.Q.value = 2.5;
+
+    gain.gain.setValueAtTime(0.38, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    osc.connect(bp).connect(gain).connect(dest);
+    osc.start(now);
+    osc.stop(now + 0.3);
+  }
+
   /** 360° spatial scan pulse sweep chime. */
   public playScanPulse(): void {
     this.unlock();

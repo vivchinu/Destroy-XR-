@@ -874,7 +874,7 @@ export class BlackHoleFinale {
   /**
    * Exits the 360° Cosmic Finale and restores the user's room cleanly.
    */
-  public reset(): void {
+  public reset(restoreRoomGroup = true): void {
     this.stage = 'idle';
     this.stageTimer = 0;
     this.cubeCaptured = false;
@@ -884,7 +884,9 @@ export class BlackHoleFinale {
     this.roomSinkSphere.visible = false;
     this.cosmicGroup.visible = false;
     this.cosmicSkyMat.uniforms.uOpacity.value = 0;
-    this.room.roomGroup.visible = true;
+    if (restoreRoomGroup) {
+      this.room.roomGroup.visible = true;
+    }
     this.anchors.removeAnchorForObject(this.holeGroup);
     this.sound.stopCosmicAmbience();
   }

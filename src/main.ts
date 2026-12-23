@@ -6,17 +6,18 @@ import { XRSessionManager } from './xr/XRSessionManager';
 import { SpatialAnchorManager } from './xr/SpatialAnchorManager';
 import { RoomUnderstanding } from './xr/RoomUnderstanding';
 import { HandGestureTracker } from './xr/HandGestureTracker';
+import { AnimeIslandWorld } from './world/AnimeIslandWorld';
 import { DestructionSystem } from './effects/DestructionSystem';
 import { PortalSystem } from './effects/PortalSystem';
 import { WindSlashSystem } from './effects/WindSlashSystem';
+import { AnimeVFXSystem } from './effects/AnimeVFXSystem';
 import { BlackHoleFinale } from './effects/BlackHoleFinale';
 import { VoiceCommandEngine, type VoiceIntent } from './ui/VoiceCommandEngine';
 import { SpatialDiegeticUI, type WristActionId } from './ui/SpatialDiegeticUI';
 import { OnboardingUI } from './ui/OnboardingUI';
 import { DesktopSimulator } from './sim/DesktopSimulator';
-import type { OnboardingProgress, PowerMode, QuestXRFrame, SemanticSurfaceType } from './types/xr';
+import type { OnboardingProgress, PowerMode, QuestXRFrame, RoomSurface, SemanticSurfaceType, WorldArena } from './types/xr';
 
-// Module-level scratch vectors to keep main renderLoop 100% GC-free
 const _camPos = new THREE.Vector3();
 const _camDir = new THREE.Vector3();
 const _rightVec = new THREE.Vector3();
@@ -32,22 +33,32 @@ class DestroyXRApp {
   private xrManager: XRSessionManager;
   private anchors: SpatialAnchorManager;
   private room: RoomUnderstanding;
+  private island: AnimeIslandWorld;
   private hands: HandGestureTracker;
   private destruction: DestructionSystem;
   private portals: PortalSystem;
   private windSlash: WindSlashSystem;
+  private animeVFX: AnimeVFXSystem;
   private blackHole: BlackHoleFinale;
   private voice: VoiceCommandEngine;
   private spatialUI: SpatialDiegeticUI;
   private ui: OnboardingUI;
   private simulator: DesktopSimulator;
 
+  private arena: WorldArena = 'anime-island';
   private isInActiveExperience = false;
+  private handControlEnabled = true;
   private desktopGrabHolding = false;
   private lastAimUpdate = 0;
   private lastAnchorCount = -1;
   private xrCageTimeout: number | null = null;
-  private currentMode: PowerMode = 'shoot';
+  private currentMode: PowerMode = 'wind-slash';
+
+  // Quest 3 Closed-Fist Quake Charge tracking (in Anime Island VR & AR!)
+  private xrFistChargeTime = 0;
+  private xrFistChargingSide: 'left' | 'right' | null = null;
+
+  private sunLight!: THREE.DirectionalLight;
 
   private progress: OnboardingProgress = {
     roomLocked: true,
@@ -66,15 +77,13 @@ class DestroyXRApp {
       alpha: true,
       powerPreference: 'high-performance'
     });
-    // Cap DPR at 1.5 for crisp visuals + rock-solid 60/90fps with zero GPU thermal throttling
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    // Transparent clear color is mandatory for Meta Quest 3 Color Passthrough!
+    // Transparent clear color stays mandatory for Meta Quest 3 Color Passthrough!
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.05;
     this.renderer.xr.enabled = true;
-    // Enable Fixed Foveated Rendering on Meta Quest 3 for smoother stereo 90Hz performance
     if (typeof this.renderer.xr.setFoveation === 'function') {
       this.renderer.xr.setFoveation(0.5);
     }
@@ -84,52 +93,79 @@ class DestroyXRApp {
       68,
       window.innerWidth / window.innerHeight,
       0.05,
-      90
+      120
     );
     this.scene.add(this.camera);
 
     this.setupLighting();
 
-    // Instantiate modular subsystems
+    // Instantiate core XR + dual-arena subsystems
     this.sound = new SoundEngine();
     this.xrManager = new XRSessionManager();
     this.anchors = new SpatialAnchorManager(this.scene);
     this.room = new RoomUnderstanding(this.scene);
+    this.island = new AnimeIslandWorld(this.scene);
     this.hands = new HandGestureTracker(this.scene);
     this.destruction = new DestructionSystem(this.scene, this.room, this.anchors, this.sound);
     this.portals = new PortalSystem(this.scene, this.anchors, this.sound);
     this.windSlash = new WindSlashSystem(this.scene, this.room, this.destruction, this.sound);
+    this.animeVFX = new AnimeVFXSystem(this.scene, this.camera, this.sound);
     this.blackHole = new BlackHoleFinale(this.scene, this.room, this.anchors, this.sound);
     this.voice = new VoiceCommandEngine();
     this.spatialUI = new SpatialDiegeticUI(this.scene);
 
-    // Pre-compile all destruction, straight-slice, and portal GLSL shaders at startup
-    // so the very first hit/slice has ZERO frame hitch!
+    // Default to the vibrant Cel-Shaded Anime Island!
+    this.applyArenaVisibility('anime-island');
+
+    // Pre-compile all custom GLSL shaders on boot -> ZERO first-hit stutter!
     this.destruction.warmUp(this.renderer, this.scene, this.camera);
     this.windSlash.warmUp(this.renderer, this.scene, this.camera);
     this.portals.warmUp(this.renderer, this.scene, this.camera);
+    this.animeVFX.warmUp(this.renderer, this.scene, this.camera);
 
-    // Desktop & 2D fallback interactive simulator
+    // Desktop & Quest-2D Anime Sorcerer Hand Simulator
     this.simulator = new DesktopSimulator(canvas, this.camera, {
       onFirePrimary: (origin, dir, mode) => this.handleDesktopPrimaryAction(origin, dir, mode),
       onWindCharge: (active, ratio, mid, span, aimDir) => {
         this.windSlash.setChargeState(active, ratio, mid, span, aimDir);
+        this.ui.setChargeMeter(active, ratio, 'DISMANTLE');
       },
       onWindSlash: (origin, dir, axis, power) => {
-        this.windSlash.launchSlash(origin, dir, axis, power);
-        this.markProgress('windSlashed', 'Razor-straight Wind Slice unleashed!');
+        this.launchAnimeDismantle(origin, dir, axis, power);
+      },
+      onQuakeCharge: (active, ratio, pos) => {
+        this.animeVFX.setQuakeChargeVisual(active, ratio, pos);
+        this.ui.setChargeMeter(active, ratio, 'CHARGE');
+      },
+      onQuakeRelease: (origin, dir, power) => {
+        this.unleashQuakeBurst(origin, dir, power);
       },
       onGrabToggle: (origin, dir) => this.handleDesktopGrab(origin, dir),
       onTriggerBlackHole: (pos) => this.igniteBlackHole(pos),
-      onQuickCommand: (cmd) => this.executeSemanticAction(cmd)
+      onQuickCommand: (cmd) => {
+        if (cmd === 'new-island') {
+          this.regenerateOrRestore();
+        } else {
+          this.executeSemanticAction(cmd);
+        }
+      }
     });
     this.simulator.setEnabled(false);
 
-    // Pre-launch & Sleek Active HUD UI
+    // Reel-Inspired Minimalist Anime HUD
     this.ui = new OnboardingUI({
-      onEnterXR: (opts) => void this.launchMixedReality(opts),
-      onEnterSandbox: (opts) => void this.launchDesktopSandbox(opts),
+      onEnterXR: (opts) => void this.launchWebXR(opts),
+      onEnterSandbox: (opts) => void this.launchExperience(opts),
       onSelectMode: (mode) => this.handleModeSelect(mode),
+      onToggleArena: () => this.toggleArena(),
+      onToggleHands: () => {
+        this.handControlEnabled = !this.handControlEnabled;
+        this.simulator.setHandControlVisible(this.handControlEnabled);
+        this.hands.handsGroup.visible = this.handControlEnabled;
+        this.notify(this.handControlEnabled ? 'Hand Control enabled.' : 'Hand Control hidden.');
+        return this.handControlEnabled;
+      },
+      onNewIslandOrRestore: () => this.regenerateOrRestore(),
       onSemanticCommand: (cmd) => this.executeSemanticAction(cmd),
       onToggleVoice: () => this.toggleVoiceListening(),
       onToggleMute: () => {
@@ -145,31 +181,104 @@ class DestroyXRApp {
   }
 
   private setupLighting(): void {
-    const ambient = new THREE.AmbientLight(0xdce7f5, 0.65);
+    const ambient = new THREE.AmbientLight(0xebf4ff, 0.72);
     this.scene.add(ambient);
 
-    const hemi = new THREE.HemisphereLight(0xe4effa, 0x3b352f, 1.3);
+    const hemi = new THREE.HemisphereLight(0xd9f0ff, 0x3b4a36, 1.15);
     this.scene.add(hemi);
 
-    const coveLight = new THREE.PointLight(0xffe1b8, 3.2, 15, 1.25);
-    coveLight.position.set(0, 2.75, 0.25);
+    // Crisp cel-shading anime sunlight key light
+    this.sunLight = new THREE.DirectionalLight(0xfff4d9, 1.65);
+    this.sunLight.position.set(16, 26, 12);
+    this.scene.add(this.sunLight);
+
+    // Warm interior studio cove light (for Room Sandbox mode)
+    const coveLight = new THREE.PointLight(0xffe1b8, 2.4, 14, 1.3);
+    coveLight.position.set(0, 2.7, 0.25);
     this.scene.add(coveLight);
-
-    const windowLight = new THREE.DirectionalLight(0x9bd3f5, 1.1);
-    windowLight.position.set(0, 2.1, -3.4);
-    this.scene.add(windowLight);
-
-    const deskLampLight = new THREE.PointLight(0xffad5c, 1.35, 5.5, 1.6);
-    deskLampLight.position.set(0.3, 1.25, -1.9);
-    this.scene.add(deskLampLight);
   }
+
+  private applyArenaVisibility(arena: WorldArena, resetCamera = true): void {
+    this.arena = arena;
+    const isIsland = arena === 'anime-island';
+    this.island.setVisible(isIsland);
+    this.room.roomGroup.visible = !isIsland;
+    this.sunLight.intensity = isIsland ? 1.75 : 0.65;
+    if (this.simulator && resetCamera) {
+      this.simulator.setOpenIslandMode(isIsland);
+    }
+  }
+
+  private toggleArena(): void {
+    if (this.blackHole.stage !== 'idle') {
+      this.restoreEntireWorld();
+    }
+    const next: WorldArena = this.arena === 'anime-island' ? 'room-ar' : 'anime-island';
+    this.destruction.clearAll();
+    this.portals.clearAll();
+    this.windSlash.clearAll();
+    this.animeVFX.clearAll();
+    this.applyArenaVisibility(next, true);
+    this.ui.setArenaUI(next);
+    this.ui.updateProgress(this.progress, next);
+
+    if (next === 'room-ar') {
+      this.camera.getWorldPosition(_camPos);
+      this.room.triggerScanPulse(2.0, _camPos);
+      this.sound.playScanPulse();
+      this.notify('Switched to MY ROOM (Spatial AR) — crack windows, walls, or ceiling!');
+    } else {
+      this.notify('Switched to ANIME ISLAND — slice cliffs & Japanese Dojo!');
+    }
+  }
+
+  private regenerateOrRestore(): void {
+    this.sound.unlock();
+    const isRoom = this.arena === 'room-ar';
+    this.blackHole.reset(isRoom);
+    this.destruction.clearAll();
+    this.destruction.setBreachesVisible(true);
+    this.portals.clearAll();
+    this.windSlash.clearAll();
+    this.animeVFX.clearAll();
+    this.hands.resetBlackHoleLock();
+    this.desktopGrabHolding = false;
+    this.ui.setFinaleBannerVisible(false);
+    this.ui.setChargeMeter(false, 0);
+    this.spatialUI.setFinalePlaqueVisible(false);
+
+    if (!isRoom) {
+      const seed = this.island.regenerateIsland();
+      this.applyArenaVisibility('anime-island', false);
+      this.sound.playScanPulse();
+      this.notify(`Generated New Anime Island #${seed} — cliffs, dojo & valley refreshed!`);
+    } else {
+      this.room.restoreRoom();
+      this.applyArenaVisibility('room-ar', false);
+      this.camera.getWorldPosition(_camPos);
+      this.room.triggerScanPulse(1.8, _camPos);
+      this.sound.playScanPulse();
+      this.notify('Room restored — all walls, window & spatial anchors reset.');
+    }
+  }
+
+  private raycastActiveWorld = (
+    origin: THREE.Vector3,
+    direction: THREE.Vector3,
+    maxDist = 44
+  ): { surface: RoomSurface; point: THREE.Vector3; normal: THREE.Vector3; distance: number } | null => {
+    if (this.arena === 'anime-island') {
+      return this.island.raycastSurfaces(origin, direction, maxDist);
+    }
+    return this.room.raycastSurfaces(origin, direction, Math.min(maxDist, 16));
+  };
 
   private async initializeCapabilities(): Promise<void> {
     const caps = await this.xrManager.probeCapabilities();
     this.ui.applyCapabilities(caps);
   }
 
-  private async launchMixedReality(options: { enableVoice: boolean; enableCamera: boolean }): Promise<void> {
+  private async launchWebXR(options: { enableVoice: boolean; enableCamera: boolean }): Promise<void> {
     this.sound.unlock();
 
     if (options.enableCamera) {
@@ -179,89 +288,97 @@ class DestroyXRApp {
       }
     }
 
-    const started = await this.xrManager.startSession(this.renderer, {
-      onSessionStart: (session, isAR) => {
-        this.isInActiveExperience = true;
-        this.simulator.setEnabled(false);
-        this.room.setPassthroughMode(isAR);
-        this.anchors.lockRoomOrigin(this.room.roomGroup);
-        this.ui.enterActiveView(isAR ? 'Quest 3 AR' : 'Immersive VR');
+    const preferredMode = this.arena === 'anime-island' ? 'immersive-vr' : 'immersive-ar';
+    const started = await this.xrManager.startSession(
+      this.renderer,
+      {
+        onSessionStart: (session, isAR) => {
+          this.isInActiveExperience = true;
+          this.simulator.setEnabled(false);
 
-        void this.anchors.restoreSavedAnchors(session, (kind, anchor) => {
-          if (kind === 'portal') {
-            const portalObj = this.portals.spawnPortal(
-              new THREE.Vector3(0, 1.4, -2),
-              new THREE.Vector3(0, 0, 1),
-              0.68,
-              false
-            );
-            this.anchors.attachRestoredAnchor(portalObj, 'portal', anchor);
+          if (isAR) {
+            this.applyArenaVisibility('room-ar');
+            this.room.setPassthroughMode(true);
+            this.anchors.lockRoomOrigin(this.room.roomGroup);
+          } else {
+            this.applyArenaVisibility('anime-island');
+            this.room.setPassthroughMode(false);
           }
-        });
+          this.ui.enterActiveView(this.arena);
 
-        window.setTimeout(() => {
-          this.spatialUI.showXROnboarding(this.progress, this.camera);
-        }, 700);
+          if (isAR) {
+            void this.anchors.restoreSavedAnchors(session, (kind, anchor) => {
+              if (kind === 'portal') {
+                const portalObj = this.portals.spawnPortal(
+                  new THREE.Vector3(0, 1.4, -2),
+                  new THREE.Vector3(0, 0, 1),
+                  0.68,
+                  false
+                );
+                this.anchors.attachRestoredAnchor(portalObj, 'portal', anchor);
+              }
+            });
 
-        if (isAR) {
-          this.xrCageTimeout = window.setTimeout(() => {
-            if (this.room.getRealXRSurfaceCount() === 0) {
-              this.room.activateVirtualCageInAR();
-              this.notify('Virtual spatial room cage active — crack window, wall, or ceiling anytime.');
-            }
-          }, 6000);
-        }
+            this.xrCageTimeout = window.setTimeout(() => {
+              if (this.room.getRealXRSurfaceCount() === 0) {
+                this.room.activateVirtualCageInAR();
+                this.notify('Virtual spatial room cage active — slice walls, window, or ceiling!');
+              }
+            }, 6000);
+          }
 
-        if (options.enableVoice) {
-          this.startVoiceListening();
+          window.setTimeout(() => {
+            this.spatialUI.showXROnboarding(this.progress, this.camera);
+          }, 700);
+
+          if (options.enableVoice) {
+            this.startVoiceListening();
+          }
+        },
+        onSessionEnd: () => {
+          if (this.xrCageTimeout !== null) {
+            window.clearTimeout(this.xrCageTimeout);
+            this.xrCageTimeout = null;
+          }
+          this.spatialUI.hideXROnboarding();
+          this.room.setPassthroughMode(false);
+          this.simulator.setEnabled(this.isInActiveExperience);
+          this.ui.showLaunchView('WebXR session ended — continue on Anime Island or re-enter Quest 3.');
+          this.isInActiveExperience = false;
+        },
+        onStatus: (msg) => {
+          this.ui.setLaunchStatus(msg);
+          this.notify(msg);
         }
       },
-      onSessionEnd: () => {
-        if (this.xrCageTimeout !== null) {
-          window.clearTimeout(this.xrCageTimeout);
-          this.xrCageTimeout = null;
-        }
-        this.spatialUI.hideXROnboarding();
-        this.room.setPassthroughMode(false);
-        this.simulator.setEnabled(this.isInActiveExperience);
-        this.ui.showLaunchView('XR session ended — re-enter Quest 3 AR or explore the 3D Sandbox.');
-        this.isInActiveExperience = false;
-      },
-      onStatus: (msg) => {
-        this.ui.setLaunchStatus(msg);
-        this.notify(msg);
-      }
-    });
+      preferredMode
+    );
 
     if (!started) {
-      await this.launchDesktopSandbox(options);
+      await this.launchExperience(options);
     }
   }
 
-  private async launchDesktopSandbox(options: { enableVoice: boolean; enableCamera: boolean }): Promise<void> {
+  private async launchExperience(options: { enableVoice: boolean; enableCamera: boolean }): Promise<void> {
     this.sound.unlock();
     this.isInActiveExperience = true;
-    this.room.setPassthroughMode(false);
-    this.anchors.lockRoomOrigin(this.room.roomGroup);
+    this.applyArenaVisibility(this.arena);
+    this.anchors.lockRoomOrigin(this.arena === 'anime-island' ? this.island.islandGroup : this.room.roomGroup);
     this.simulator.setEnabled(true);
-    this.ui.enterActiveView('3D Sandbox');
-    this.ui.updateProgress(this.progress);
-    this.camera.getWorldPosition(_camPos);
-    this.room.triggerScanPulse(2.2, _camPos);
-    this.sound.playScanPulse();
+    this.simulator.setMode(this.currentMode);
+    this.ui.enterActiveView(this.arena);
+    this.ui.setActiveMode(this.currentMode);
+    this.ui.updateProgress(this.progress, this.arena);
 
     if (options.enableCamera) {
       const ok = await this.blackHole.enableLiveCameraScan();
-      if (ok) {
-        this.notify('360° live camera blend armed for the Black Hole Finale.');
-      }
+      if (ok) this.notify('360° live camera blend armed for Black Hole Finale.');
     }
-
     if (options.enableVoice && this.voice.isSupported()) {
       this.startVoiceListening();
     }
 
-    this.notify('Room locked & scanned — click to blast, hold E for straight slice, press B for Black Hole.');
+    this.notify('Anime Island live! Click or hold E for Straight Dismantle Slice · Hold F for Quake Fist!');
   }
 
   private handleModeSelect(mode: PowerMode): void {
@@ -270,23 +387,61 @@ class DestroyXRApp {
     this.simulator.setMode(mode);
 
     if (mode === 'wind-slash') {
-      if (wasSame) {
-        this.simulator.triggerChoreographedWindSlash();
-      } else {
-        this.notify('Straight Slice armed — hold & release E (move mouse to angle) or click to cleave.');
-      }
+      if (wasSame) this.simulator.triggerChoreographedWindSlash();
+      else this.notify('Dismantle armed — click to slice or hold E & tilt mouse for custom straight cuts.');
+    } else if (mode === 'quake') {
+      if (wasSame) this.simulator.triggerChoreographedQuake();
+      else this.notify('Quake Fist armed — hold F (or click) to charge & unleash Manga Starburst!');
     } else if (mode === 'black-hole') {
-      if (wasSame) {
-        this.igniteBlackHole(this.simulator.getAimPoint(1.85));
-      } else {
-        this.notify('Black Hole 360° armed — click room (or press B) to scan & sink your room.');
-      }
+      if (wasSame) this.igniteBlackHole(this.simulator.getAimPoint(2.6));
+      else this.notify('Black Hole 360° armed — click anywhere (or press B) to scan & sink the world.');
     } else if (mode === 'portal') {
-      this.notify('Portal armed — click any wall, floor, or ceiling to anchor a dimensional rift.');
-    } else if (mode === 'grab') {
-      this.notify('Rip & Throw armed — click to tear chunks off surfaces & hurl them into windows!');
+      this.notify('Spatial Portal armed — click any cliff, dojo wall, or room surface.');
     } else {
-      this.notify('Kinetic Blast armed — aim at window, wall, or ceiling and click.');
+      this.notify('Hollow Pinch armed — click to launch cracking energy orbs into cliffs & walls!');
+    }
+  }
+
+  /**
+   * Fires the razor-straight Dismantle Wind Slice + single-beat Monochrome Manga Impact Frame!
+   */
+  private launchAnimeDismantle(
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    bladeAxis: THREE.Vector3,
+    power: number
+  ): void {
+    this.windSlash.launchSlash(origin, dir, bladeAxis, power);
+    // Calculate 2D roll angle of blade for the Manga Impact Frame slash flash
+    const slashAngle = Math.atan2(bladeAxis.y, bladeAxis.x);
+    this.animeVFX.triggerImpactFrame(slashAngle, 0xff245c);
+    this.markProgress('windSlashed', 'Dismantle Straight Slice unleashed!');
+  }
+
+  /**
+   * Unleashes Whitebeard-style Closed-Fist Quake Starburst + Cel-Shaded Cartoon Fireball
+   * + radial mountain/building blast!
+   */
+  private unleashQuakeBurst(origin: THREE.Vector3, dir: THREE.Vector3, power: number): void {
+    const hit = this.raycastActiveWorld(origin, dir, 38);
+    const impactPos = hit
+      ? hit.point.clone()
+      : origin.clone().addScaledVector(dir, this.arena === 'anime-island' ? 11.5 : 2.6);
+
+    this.animeVFX.spawnQuakeBurst(impactPos, this.camera, power, true);
+    this.destruction.spawnExplosionRubble(impactPos, Math.round(22 + power * 18), 0xff4e2a);
+
+    if (this.arena === 'anime-island') {
+      const blasted = this.island.applyRadialExplosion(impactPos, 5.5 + power * 4.5, 9.5 + power * 5.5);
+      this.markProgress(
+        'surfaceDamaged',
+        blasted > 0 ? `Quake Fist shattered ${blasted} mountain & temple blocks!` : 'Quake Fist shockwave detonated!'
+      );
+    } else if (hit) {
+      this.destruction.damageSurface(hit.surface, hit.point, hit.normal, 1.35);
+      this.markProgress('surfaceDamaged', `Quake Fist shattered ${hit.surface.label}!`);
+    } else {
+      this.markProgress('surfaceDamaged', 'Quake Fist air-shatter shockwave!');
     }
   }
 
@@ -294,6 +449,11 @@ class DestroyXRApp {
     if (this.blackHole.stage !== 'idle') return;
     if (mode === 'portal') {
       this.openPortalAlongRay(origin, dir);
+      return;
+    }
+    if (mode === 'shoot') {
+      this.animeVFX.launchHollowOrb(origin, dir, 1.0);
+      this.simulator.addImpactImpulse(0.32);
       return;
     }
     this.destruction.fireProjectile(origin, dir);
@@ -313,22 +473,23 @@ class DestroyXRApp {
       const throwVel = dir.clone().multiplyScalar(6.5).add(new THREE.Vector3(0, 1.2, 0));
       this.destruction.releaseGrab(throwVel, 'right');
       this.desktopGrabHolding = false;
-      this.notify('Chunk hurled across the room!');
+      this.notify('Chunk hurled!');
     }
   }
 
   private openPortalAlongRay(origin: THREE.Vector3, dir: THREE.Vector3): void {
     if (this.blackHole.stage !== 'idle') return;
-    const hit = this.room.raycastSurfaces(origin, dir, 12);
+    const hit = this.raycastActiveWorld(origin, dir, 36);
     if (hit) {
-      this.portals.spawnPortal(hit.point, hit.normal, 0.72, true);
+      const radius = this.arena === 'anime-island' ? 1.45 : 0.72;
+      this.portals.spawnPortal(hit.point, hit.normal, radius, true);
       this.simulator.addImpactImpulse(0.32);
       this.markProgress('portalOpened', `Spatial Portal anchored on ${hit.surface.label}.`);
     } else {
-      const pos = origin.clone().addScaledVector(dir.clone().normalize(), 2.1);
+      const pos = origin.clone().addScaledVector(dir.clone().normalize(), 3.2);
       const normal = dir.clone().normalize().negate();
-      this.portals.spawnPortal(pos, normal, 0.72, true);
-      this.markProgress('portalOpened', 'Spatial Portal anchored in space.');
+      this.portals.spawnPortal(pos, normal, 0.9, true);
+      this.markProgress('portalOpened', 'Spatial Portal anchored in mid-air.');
     }
   }
 
@@ -336,7 +497,7 @@ class DestroyXRApp {
     this.sound.unlock();
 
     if (action === 'restore-room') {
-      this.restoreEntireRoom();
+      this.restoreEntireWorld();
       return;
     }
 
@@ -346,7 +507,7 @@ class DestroyXRApp {
       this.sound.playScanPulse();
       const s = this.room.getSemanticSummary();
       this.notify(
-        `3D LiDAR Room Scan active — ${s.walls} walls · ${s.windows} windows · ${s.ceilings} ceiling · ${s.furniture} objects locked.`
+        `3D LiDAR Room Scan — ${s.walls} walls · ${s.windows} windows · ${s.ceilings} ceiling locked.`
       );
       void this.xrManager.triggerManualRoomCapture((msg) => this.notify(msg));
       return;
@@ -355,12 +516,12 @@ class DestroyXRApp {
     if (action === 'black-hole') {
       this.camera.getWorldPosition(_camPos);
       _camDir.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
-      this.igniteBlackHole(_camPos.clone().addScaledVector(_camDir, 1.8));
+      this.igniteBlackHole(_camPos.clone().addScaledVector(_camDir, this.arena === 'anime-island' ? 4.2 : 1.8));
       return;
     }
 
     if (this.blackHole.stage !== 'idle') {
-      this.notify('Inside the 360° Cosmic Finale — say "Restore room" or tap Restore to return.');
+      this.notify('Inside the 360° Cosmic Finale — say "Restore room" or tap Restore.');
       return;
     }
 
@@ -368,9 +529,8 @@ class DestroyXRApp {
       if (this.xrManager.isActive()) {
         this.camera.getWorldPosition(_camPos);
         _camDir.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
-        _rightVec.set(1, 0.18, 0).applyQuaternion(this.camera.quaternion).normalize();
-        this.windSlash.launchSlash(_camPos.clone().addScaledVector(_camDir, 0.65), _camDir.clone(), _rightVec.clone(), 1.0);
-        this.markProgress('windSlashed', 'Razor-straight Wind Slice unleashed!');
+        _rightVec.set(1, 0.22, 0).applyQuaternion(this.camera.quaternion).normalize();
+        this.launchAnimeDismantle(_camPos.clone().addScaledVector(_camDir, 0.65), _camDir.clone(), _rightVec.clone(), 1.0);
       } else {
         this.simulator.triggerChoreographedWindSlash();
       }
@@ -385,10 +545,9 @@ class DestroyXRApp {
     }
 
     if (action === 'wreck-room') {
-      this.triggerSemanticSurfaceDamage('window', 1.25);
-      window.setTimeout(() => this.triggerSemanticSurfaceDamage('wall', 1.2), 200);
-      window.setTimeout(() => this.triggerSemanticSurfaceDamage('ceiling', 1.25), 420);
-      this.notify('Total room breach across window, wall & ceiling!');
+      this.camera.getWorldPosition(_camPos);
+      _camDir.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+      this.unleashQuakeBurst(_camPos.clone(), _camDir.clone(), 1.0);
       return;
     }
 
@@ -405,43 +564,38 @@ class DestroyXRApp {
   }
 
   private triggerSemanticSurfaceDamage(targetType: SemanticSurfaceType, intensity: number): void {
-    const match = this.room.findSurfaceByIntent(targetType, this.camera);
+    const match =
+      this.arena === 'anime-island'
+        ? this.island.findSurfaceByIntent(targetType, this.camera)
+        : this.room.findSurfaceByIntent(targetType, this.camera);
     if (!match) {
-      this.notify(`No ${targetType} detected yet — tap Scan Room or look around.`);
+      this.notify(`No ${targetType} surface detected yet.`);
       return;
     }
 
     _jitter.set(
-      (Math.random() - 0.5) * Math.min(0.85, match.surface.width * 0.38),
-      (Math.random() - 0.5) * Math.min(0.55, match.surface.height * 0.34),
+      (Math.random() - 0.5) * Math.min(0.85, match.surface.width * 0.35),
+      (Math.random() - 0.5) * Math.min(0.55, match.surface.height * 0.3),
       (Math.random() - 0.5) * 0.18
     );
     _jitter.addScaledVector(match.hitNormal, -_jitter.dot(match.hitNormal));
     const impactPoint = match.hitPoint.clone().add(_jitter);
 
     this.destruction.damageSurface(match.surface, impactPoint, match.hitNormal, intensity);
-    this.simulator.addImpactImpulse(targetType === 'ceiling' ? 0.65 : 0.45);
+    if (this.arena === 'anime-island') {
+      this.island.applyRadialExplosion(impactPoint, 3.5, 6.5);
+    }
+    this.simulator.addImpactImpulse(0.45);
     this.hands.pulseHaptics('both', 0.72, 90);
-
-    const verbs: Record<SemanticSurfaceType, string> = {
-      window: 'Shattered window',
-      wall: 'Breached wall',
-      ceiling: 'Collapsed ceiling',
-      floor: 'Cracked floor',
-      door: 'Splintered door',
-      desk: 'Wrecked desk',
-      couch: 'Tore sofa',
-      furniture: 'Wrecked prop',
-      other: 'Damaged surface'
-    };
-    this.markProgress('surfaceDamaged', `${verbs[match.surface.semanticType]} · ${match.surface.label}`);
+    this.markProgress('surfaceDamaged', `Shattered ${match.surface.label}!`);
   }
 
   private igniteBlackHole(position: THREE.Vector3): void {
     if (this.blackHole.stage !== 'idle') return;
     this.desktopGrabHolding = false;
+    this.ui.setChargeMeter(false, 0);
     this.simulator.addImpactImpulse(0.85);
-    this.markProgress('blackHoleTriggered', 'Black Hole Singularity ignited!');
+    this.markProgress('blackHoleTriggered', 'Black Hole 360° Singularity ignited!');
     this.spatialUI.hideXROnboarding();
 
     this.blackHole.trigger(position, {
@@ -449,8 +603,10 @@ class DestroyXRApp {
         this.notify(message, 4800);
         if (stage === 'collapsing') {
           this.destruction.setBreachesVisible(false);
+          this.island.setVisible(false);
         } else if (stage === 'finale') {
           this.destruction.setBreachesVisible(false);
+          this.island.setVisible(false);
           this.ui.setFinaleBannerVisible(!this.xrManager.isActive());
           this.spatialUI.setFinalePlaqueVisible(this.xrManager.isActive(), this.camera);
         }
@@ -458,21 +614,31 @@ class DestroyXRApp {
     });
   }
 
-  private restoreEntireRoom(): void {
-    this.blackHole.reset();
+  private restoreEntireWorld(): void {
+    const isRoom = this.arena === 'room-ar';
+    this.blackHole.reset(isRoom);
     this.destruction.clearAll();
     this.destruction.setBreachesVisible(true);
     this.portals.clearAll();
     this.windSlash.clearAll();
-    this.room.restoreRoom();
+    this.animeVFX.clearAll();
     this.hands.resetBlackHoleLock();
     this.desktopGrabHolding = false;
     this.ui.setFinaleBannerVisible(false);
+    this.ui.setChargeMeter(false, 0);
     this.spatialUI.setFinalePlaqueVisible(false);
-    this.camera.getWorldPosition(_camPos);
-    this.room.triggerScanPulse(1.6, _camPos);
+
+    if (!isRoom) {
+      this.island.restoreIsland();
+      this.applyArenaVisibility('anime-island', false);
+    } else {
+      this.room.restoreRoom();
+      this.applyArenaVisibility('room-ar', false);
+      this.camera.getWorldPosition(_camPos);
+      this.room.triggerScanPulse(1.6, _camPos);
+    }
     this.sound.playScanPulse();
-    this.notify('Room restored — all surfaces & spatial anchors reset.');
+    this.notify('World restored!');
   }
 
   private startVoiceListening(): void {
@@ -482,9 +648,7 @@ class DestroyXRApp {
         this.executeSemanticAction(intent);
       },
       onTranscript: (text) => {
-        if (text.length > 2) {
-          this.ui.showToast(`Heard: "${text}"`, 1500);
-        }
+        if (text.length > 2) this.ui.showToast(`Heard: "${text}"`, 1400);
       },
       onStateChange: (listening, statusText) => {
         this.ui.setVoiceState(listening);
@@ -501,9 +665,7 @@ class DestroyXRApp {
         this.executeSemanticAction(intent);
       },
       onTranscript: (text) => {
-        if (text.length > 2) {
-          this.ui.showToast(`Heard: "${text}"`, 1500);
-        }
+        if (text.length > 2) this.ui.showToast(`Heard: "${text}"`, 1400);
       },
       onStateChange: (listening, statusText) => {
         this.ui.setVoiceState(listening);
@@ -515,13 +677,13 @@ class DestroyXRApp {
   private markProgress(key: keyof OnboardingProgress, toastMsg: string): void {
     if (!this.progress[key]) {
       this.progress[key] = true;
-      this.ui.updateProgress(this.progress);
+      this.ui.updateProgress(this.progress, this.arena);
       this.spatialUI.updateOnboardingProgress(this.progress, toastMsg);
     }
     this.notify(toastMsg);
   }
 
-  private notify(message: string, durationMs = 3000): void {
+  private notify(message: string, durationMs = 2800): void {
     this.ui.showToast(message, durationMs);
     this.spatialUI.updateOnboardingProgress(this.progress, message);
   }
@@ -532,9 +694,6 @@ class DestroyXRApp {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
   };
 
-  /**
-   * Main GC-free WebXR 90Hz / Desktop 60Hz loop.
-   */
   private renderLoop = (_timestamp: number, xrFrame?: XRFrame): void => {
     const dt = Math.min(0.05, this.clock.getDelta());
     const elapsed = this.clock.elapsedTime;
@@ -544,43 +703,83 @@ class DestroyXRApp {
     const refSpace = isXR ? this.renderer.xr.getReferenceSpace() : null;
 
     if (!this.isInActiveExperience && !isXR) {
-      this.camera.position.set(
-        Math.sin(elapsed * 0.22) * 0.42,
-        1.56 + Math.sin(elapsed * 0.4) * 0.035,
-        1.28 + Math.cos(elapsed * 0.22) * 0.18
-      );
-      this.camera.lookAt(0, 1.5, -2.5);
+      if (this.arena === 'anime-island') {
+        this.camera.position.set(
+          Math.sin(elapsed * 0.16) * 1.1,
+          2.1 + Math.sin(elapsed * 0.35) * 0.12,
+          2.6 + Math.cos(elapsed * 0.16) * 0.5
+        );
+        this.camera.lookAt(0, 2.4, -12.5);
+      } else {
+        this.camera.position.set(
+          Math.sin(elapsed * 0.22) * 0.42,
+          1.56 + Math.sin(elapsed * 0.4) * 0.035,
+          1.28 + Math.cos(elapsed * 0.22) * 0.18
+        );
+        this.camera.lookAt(0, 1.5, -2.5);
+      }
     }
 
     activeCam.getWorldPosition(_camPos);
 
-    // 1. Update live Quest 3 planes, bounded furniture meshes, 3D LiDAR scan wave & anchors
+    // 1. Update Room Scan, Quest planes, meshes & Spatial Anchors
     this.room.updateFromXRFrame(frame, refSpace, dt, elapsed, _camPos);
-    if (isXR) {
+    if (isXR && this.arena === 'room-ar') {
       this.xrManager.maybeInitiateRoomCapture(this.room.getRealXRSurfaceCount(), (msg) =>
         this.notify(msg)
       );
     }
     this.anchors.update(frame, refSpace, dt);
 
-    // 2. Track 25-joint Meta Quest 3 hands & fire gestures
+    // 2. Track 25-joint Meta Quest 3 hands & fire Anime + Room gestures
     this.hands.update(frame, refSpace, activeCam, dt, {
       onIndexShoot: (origin, dir) => {
         if (this.blackHole.stage !== 'idle') return;
-        this.destruction.fireProjectile(origin, dir);
+        this.animeVFX.launchHollowOrb(origin, dir, 1.0);
       },
       onPortalPinch: (origin, dir) => {
         this.openPortalAlongRay(origin, dir);
       },
       onGrabStart: (handPos, dir, side) => {
         if (this.blackHole.stage !== 'idle') return;
+        // On Anime Island, closing your fist charges Whitebeard Quake Fist!
+        if (this.arena === 'anime-island') {
+          this.xrFistChargingSide = side;
+          this.xrFistChargeTime = 0;
+          return;
+        }
         const ok = this.destruction.startGrab(handPos, dir, side);
-        if (ok) this.markProgress('surfaceDamaged', 'Ripped chunk — swing & release to hurl!');
+        if (ok) {
+          this.markProgress('surfaceDamaged', 'Ripped chunk — swing & release to hurl!');
+        } else {
+          this.xrFistChargingSide = side;
+          this.xrFistChargeTime = 0;
+        }
       },
       onGrabMove: (handPos, _vel, side) => {
+        if (this.xrFistChargingSide === side) {
+          this.xrFistChargeTime = Math.min(1.4, this.xrFistChargeTime + dt);
+          const ratio = Math.min(1, this.xrFistChargeTime / 0.72);
+          this.animeVFX.setQuakeChargeVisual(true, ratio, handPos);
+          return;
+        }
         this.destruction.moveGrab(handPos, side);
       },
-      onGrabRelease: (_handPos, vel, side) => {
+      onGrabRelease: (handPos, vel, side) => {
+        if (this.xrFistChargingSide === side) {
+          const power = Math.min(1, Math.max(0.5, this.xrFistChargeTime / 0.72));
+          this.animeVFX.setQuakeChargeVisual(false, 0, handPos);
+          this.xrFistChargingSide = null;
+          if (this.xrFistChargeTime >= 0.25) {
+            const punchDir =
+              vel.lengthSq() > 0.35
+                ? vel.clone().normalize()
+                : this.hands.frameState[side].aimDirection.clone();
+            this.unleashQuakeBurst(handPos, punchDir, power);
+          }
+          this.xrFistChargeTime = 0;
+          return;
+        }
         this.destruction.releaseGrab(vel, side);
       },
       onWindChargeUpdate: (active, charge, mid, span, aimDir) => {
@@ -589,8 +788,7 @@ class DestroyXRApp {
       },
       onWindSlashRelease: (origin, dir, axis, power) => {
         if (this.blackHole.stage !== 'idle') return;
-        this.windSlash.launchSlash(origin, dir, axis, power);
-        this.markProgress('windSlashed', 'Two-hand straight Wind Slice unleashed!');
+        this.launchAnimeDismantle(origin, dir, axis, power);
       },
       onBlackHoleCharge: (progress, center) => {
         this.blackHole.updateChargePreview(progress, center);
@@ -600,7 +798,7 @@ class DestroyXRApp {
       }
     });
 
-    // 3. Desktop simulator look, walk, animated hands & 3D surface-hugging reticle
+    // 3. Desktop simulator look, walk, anime Sorcerer arms & 3D surface reticle
     if (!isXR && this.isInActiveExperience) {
       this.simulator.update(dt, elapsed, this.blackHole.stage === 'finale');
       if (this.desktopGrabHolding) {
@@ -615,26 +813,25 @@ class DestroyXRApp {
         } else {
           this.camera.getWorldPosition(_camPos);
           _camDir.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
-          const hit = this.room.raycastSurfaces(_camPos, _camDir, 12);
+          const hit = this.raycastActiveWorld(_camPos, _camDir, 44);
           this.room.updateSurfaceReticle(hit, this.currentMode, elapsed);
           if (hit) {
             this.ui.setTargetReadout(
               `${hit.surface.semanticType.toUpperCase()} · ${hit.surface.label}`
             );
           } else {
-            this.ui.setTargetReadout('OPEN SPACE');
+            this.ui.setTargetReadout(this.arena === 'anime-island' ? 'ANIME SKYLINE' : 'OPEN SPACE');
           }
         }
       }
     } else if (isXR && this.blackHole.stage === 'idle') {
-      // In Quest 3 MR, project the sleek 3D surface-hugging reticle along the right hand aim ray!
       const aimHand = this.hands.frameState.right.tracked
         ? this.hands.frameState.right
         : this.hands.frameState.left.tracked
           ? this.hands.frameState.left
           : null;
       if (aimHand && !aimHand.isPalmFacingUser) {
-        const hit = this.room.raycastSurfaces(aimHand.aimOrigin, aimHand.aimDirection, 12);
+        const hit = this.raycastActiveWorld(aimHand.aimOrigin, aimHand.aimDirection, 38);
         this.room.updateSurfaceReticle(hit, this.currentMode, elapsed);
       } else {
         this.room.updateSurfaceReticle(null, this.currentMode, elapsed);
@@ -643,31 +840,64 @@ class DestroyXRApp {
       this.room.updateSurfaceReticle(null, this.currentMode, elapsed);
     }
 
-    // 4. Step physics, GPU-instanced destruction, portals, straight slice & 360° Black Hole
+    // 4. Step physics, Anime Island cliff-shearing, GPU-instanced destruction, Anime VFX & Black Hole
     const bhPos = this.blackHole.getSingularityPosition();
     const bhPull = this.blackHole.getGravityPullStrength();
+    const isIslandOpen = this.arena === 'anime-island';
 
+    this.island.update(dt, elapsed, bhPos, bhPull);
     this.room.updatePropsPhysics(dt, bhPos, bhPull);
-    this.destruction.update(dt, elapsed, bhPos, bhPull, (surface) => {
-      this.simulator.addImpactImpulse(0.32);
-      this.hands.pulseHaptics('both', 0.5, 55);
-      this.markProgress('surfaceDamaged', `Impacted ${surface.label}.`);
-    });
+    this.destruction.update(
+      dt,
+      elapsed,
+      bhPos,
+      bhPull,
+      (surface) => {
+        this.simulator.addImpactImpulse(0.32);
+        this.hands.pulseHaptics('both', 0.5, 55);
+        this.markProgress('surfaceDamaged', `Impacted ${surface.label}.`);
+      },
+      isIslandOpen,
+      this.raycastActiveWorld
+    );
     this.portals.update(dt, elapsed, bhPos, bhPull);
-    this.windSlash.update(dt, elapsed, (surface) => {
+    this.windSlash.update(
+      dt,
+      elapsed,
+      (surface, hitPoint, dir, bladeAxis) => {
+        if (isIslandOpen) {
+          this.island.shearStructureAlongSlice(surface, dir, bladeAxis);
+        }
+        this.simulator.addImpactImpulse(0.45);
+        this.hands.pulseHaptics('both', 0.78, 80);
+        this.markProgress('windSlashed', `Dismantle sliced clean through ${surface.label}!`);
+        void hitPoint;
+      },
+      this.raycastActiveWorld
+    );
+    this.animeVFX.update(dt, elapsed, activeCam, (orb, stepDist) => {
+      const dir = orb.velocity.clone().normalize();
+      const hit = this.raycastActiveWorld(orb.group.position, dir, stepDist + 0.45);
+      if (!hit) return false;
+
+      this.destruction.damageSurface(hit.surface, hit.point, hit.normal, 1.25);
+      this.animeVFX.spawnCartoonFireball(hit.point, 0.9);
+      this.destruction.spawnExplosionRubble(hit.point, 20, 0xff3b5c);
+      if (isIslandOpen) {
+        this.island.applyRadialExplosion(hit.point, 4.8, 9.0);
+      }
       this.simulator.addImpactImpulse(0.42);
-      this.hands.pulseHaptics('both', 0.7, 75);
-      this.markProgress('windSlashed', `Straight Slice cleaved ${surface.label}!`);
+      this.markProgress('surfaceDamaged', `Hollow Orb blasted ${hit.surface.label}!`);
+      return true;
     });
     this.blackHole.update(dt, elapsed, this.renderer, activeCam);
 
-    // 5. Update in-headset 3D diegetic spatial UI
+    // 5. Update 3D spatial diegetic UI & audio listener
     this.spatialUI.update(dt, activeCam, this.hands.frameState, isXR, (action) => {
       this.executeSemanticAction(action);
     });
-
-    // 6. Sync spatial audio listener & anchor counter badge (only writes DOM on change)
     this.sound.updateListener(activeCam);
+
     const anchorCount = this.anchors.getAnchorCount();
     if (anchorCount !== this.lastAnchorCount) {
       this.lastAnchorCount = anchorCount;

@@ -4,52 +4,52 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark light" />
-    <title>Destroy XR — Meta Quest 3 Spatial Destruction &amp; 360° Black Hole Experience</title>
+    <title>Destroy XR — Cel-Shaded Anime Destruction &amp; Meta Quest 3 WebXR</title>
     <link
       rel="icon"
       type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2310151d'/%3E%3Ccircle cx='32' cy='32' r='17' fill='none' stroke='%23f2a950' stroke-width='5'/%3E%3Ccircle cx='32' cy='32' r='7' fill='%237ce5ff'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2310151d'/%3E%3Cpath d='M12 46 L52 18' stroke='%23ff2c55' stroke-width='6' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='32' r='16' fill='none' stroke='%237ce5ff' stroke-width='4'/%3E%3C/svg%3E"
     />
     <meta
       name="description"
-      content="Meta Quest 3 WebXR mixed reality experience with hand tracking, spatial anchors, semantic room destruction, dimensional portals, razor-straight two-hand wind slices, and a 360-degree black hole cosmic finale."
+      content="Cel-shaded anime hand-tracking destruction built for Meta Quest 3 WebXR (VR Anime Island + AR Passthrough Room) featuring Dismantle straight slashes, manga Impact Frames, Quake Fist charge bursts, Hollow orbs, spatial portals, and a 360-degree Black Hole space finale."
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap"
       rel="stylesheet"
     />
   </head>
   <body>
-    <canvas id="xr-canvas" aria-label="Interactive 3D Mixed Reality Room Viewport"></canvas>
+    <canvas id="xr-canvas" aria-label="Interactive 3D Anime &amp; Mixed Reality Viewport"></canvas>
 
-    <!-- Centralized polite screen-reader status region -->
     <div id="sr-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
 
-    <!-- Pre-Launch Spatial Studio Overlay -->
+    <!-- Pre-Launch Studio over Live Cel-Shaded Anime Island -->
     <main id="launch-screen" class="launch-screen">
       <section class="launch-card" aria-labelledby="app-title">
         <header class="launch-header">
-          <p class="eyebrow">META QUEST 3 · WEBXR MIXED REALITY</p>
+          <p class="eyebrow">WEBXR HAND TRACKING · META QUEST 3 VR &amp; AR</p>
           <h1 id="app-title">DESTROY XR</h1>
           <p class="lead">
-            Shatter real windows, blast walls &amp; ceilings, anchor portals, cleave straight wind
-            slices with both hands, and sink your 360° room into space.
+            Slice cel-shaded mountains and Japanese temples in half with straight Dismantle
+            slashes, monochrome manga Impact Frames, Quake Fist shatter blasts, spatial portals, and
+            a 360° Black Hole space finale — in VR or your real Quest 3 room.
           </p>
         </header>
 
-        <dl class="capability-strip" aria-label="Device WebXR capabilities">
+        <dl class="capability-strip" aria-label="WebXR capabilities">
           <div class="cap-item">
-            <dt>Headset XR</dt>
+            <dt>WebXR Headset</dt>
             <dd id="cap-xr">Probing…</dd>
           </div>
           <div class="cap-item">
-            <dt>Spatial Anchors</dt>
-            <dd id="cap-anchors">Room Lock Ready</dd>
+            <dt>Arenas</dt>
+            <dd id="cap-anchors">Anime Island · Room AR</dd>
           </div>
           <div class="cap-item">
-            <dt>Voice Control</dt>
+            <dt>Voice &amp; Hands</dt>
             <dd id="cap-voice">Checking…</dd>
           </div>
         </dl>
@@ -59,7 +59,7 @@
             <input id="opt-voice" type="checkbox" checked />
             <span>
               <strong>Voice Commands</strong>
-              <small>“Crack the window” · “Destroy my wall” · “Destroy my ceiling” · “Black hole”</small>
+              <small>“Wind slash” · “Crack the window” · “Destroy my wall” · “Black hole”</small>
             </span>
           </label>
 
@@ -67,17 +67,17 @@
             <input id="opt-camera" type="checkbox" />
             <span>
               <strong>360° Live Camera Blend</strong>
-              <small>Blend Quest 3 / webcam feed into the Black Hole 360° room capture</small>
+              <small>Blend Quest 3 / webcam frames into the Black Hole 360° room capture</small>
             </span>
           </label>
         </div>
 
         <div class="launch-actions">
-          <button id="btn-enter-xr" type="button" class="btn btn-primary">
-            Enter Mixed Reality (Quest 3)
+          <button id="btn-enter-sandbox" type="button" class="btn btn-primary">
+            Play Anime Island
           </button>
-          <button id="btn-enter-sandbox" type="button" class="btn btn-secondary">
-            Launch 3D Room Sandbox
+          <button id="btn-enter-xr" type="button" class="btn btn-secondary">
+            Enter Quest 3 WebXR
           </button>
           <button
             id="btn-open-onboarding"
@@ -91,85 +91,90 @@
         </div>
 
         <p id="launch-status" class="launch-status">
-          Quest 3 tip: Space Setup locks your real walls, windows, and ceiling to persistent Spatial Anchors.
+          Switch seamlessly between Cel-Shaded Anime Island (VR) and Your Real Room (Quest 3 AR) anytime.
         </p>
       </section>
     </main>
 
-    <!-- Ultra-Clean Zero-Lag Active HUD -->
+    <!-- Reel-Inspired Ultra-Clean Anime HUD -->
     <div id="active-hud" class="active-hud" hidden>
       <header class="hud-top">
         <div class="hud-identity">
           <span class="hud-brand">DESTROY XR</span>
-          <span id="hud-mode-badge" class="hud-pill">3D Sandbox</span>
-          <span id="hud-anchor-count" class="hud-pill hud-pill-cyan">0 Anchors</span>
-          <button id="btn-scan-room" type="button" class="hud-chip">
-            <svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="12" cy="12" r="9" stroke-dasharray="4 3" />
-              <circle cx="12" cy="12" r="3" />
-            </svg>
-            <span>Scan Room</span>
+          <button id="btn-arena-switch" type="button" class="pill-dark" aria-label="Switch between Anime Island and My Room">
+            <span id="arena-label">ARENA: ANIME ISLAND</span>
+          </button>
+          <span id="hud-anchor-count" class="pill-subtle">0 Anchors</span>
+          <button id="btn-scan-room" type="button" class="pill-subtle" hidden>
+            Scan Room
           </button>
         </div>
 
         <div class="hud-utilities">
-          <button id="btn-hud-xr" type="button" class="hud-chip hud-chip-accent" hidden>
-            Enter Quest 3 AR
+          <button id="btn-hud-xr" type="button" class="pill-accent" hidden>
+            ENTER QUEST 3 XR
           </button>
-          <button id="btn-voice-toggle" type="button" class="hud-chip" aria-pressed="false">
-            <svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="9" y="3" width="6" height="11" rx="3" />
-              <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
-            </svg>
+          <button id="btn-hand-toggle" type="button" class="pill-dark" aria-pressed="true">
+            HAND CONTROL: ON
+          </button>
+          <button id="btn-new-island" type="button" class="pill-light">
+            NEW ISLAND
+          </button>
+          <button id="btn-voice-toggle" type="button" class="pill-subtle" aria-pressed="false">
             <span id="voice-label">Voice</span>
           </button>
           <button
             id="btn-commands-popover"
             type="button"
-            class="hud-chip"
+            class="pill-subtle"
             popovertarget="commands-popover"
           >
-            Controls
+            Keys
           </button>
           <button
             id="btn-hud-guide"
             type="button"
-            class="hud-chip"
+            class="pill-subtle"
             command="show-modal"
             commandfor="onboarding-dialog"
           >
             Guide
           </button>
-          <button id="btn-mute-toggle" type="button" class="hud-chip" aria-pressed="false" aria-label="Toggle spatial audio">
+          <button id="btn-mute-toggle" type="button" class="pill-subtle" aria-pressed="false">
             Audio
-          </button>
-          <button id="btn-restore-room" type="button" class="hud-chip hud-chip-accent">
-            Restore
           </button>
         </div>
       </header>
 
-      <!-- Slim Single-Line Guided Onboarding Cue Pill (leaves 90%+ of viewport open!) -->
-      <aside id="mission-panel" class="smart-cue" aria-label="Interactive onboarding progress">
-        <ol class="cue-dots" aria-label="Onboarding steps">
-          <li id="step-room" data-done="true" title="Room Anchored"></li>
-          <li id="step-damage" data-done="false" title="Shatter Surface"></li>
-          <li id="step-portal" data-done="false" title="Open Portal"></li>
-          <li id="step-wind" data-done="false" title="Straight Wind Slice"></li>
+      <!-- Slim Single-Line Guided Cue -->
+      <aside id="mission-panel" class="smart-cue" aria-label="Interactive moves">
+        <ol class="cue-dots" aria-label="Moves progress">
+          <li id="step-room" data-done="true" title="World Ready"></li>
+          <li id="step-wind" data-done="false" title="Dismantle Straight Slice"></li>
+          <li id="step-damage" data-done="false" title="Quake Fist / Hollow Blast"></li>
+          <li id="step-portal" data-done="false" title="Spatial Portal"></li>
           <li id="step-blackhole" data-done="false" title="Black Hole 360°"></li>
         </ol>
         <p id="cue-text" class="cue-text">
-          Aim at the window &amp; click — or tap <strong>Window</strong> / say “Crack the window”
+          Aim at the left cliff &amp; click — or hold <kbd>E</kbd> for a <strong>Straight Dismantle Slice</strong>
         </p>
-        <button id="btn-dismiss-mission" type="button" class="cue-close" aria-label="Dismiss guide cue">
+        <button id="btn-dismiss-mission" type="button" class="cue-close" aria-label="Dismiss cue">
           ×
         </button>
       </aside>
 
-      <!-- Minimal Center Precision Sight + Surface Readout (3D ring hugs the actual surface!) -->
+      <!-- Minimal Center Precision Sight -->
       <div class="reticle-layer" aria-hidden="true">
-        <div id="reticle-ring" class="reticle-dot"></div>
-        <div id="reticle-target" class="reticle-target">WINDOW · Panoramic Glass Window</div>
+        <div id="reticle-ring" class="reticle-dot" data-mode="wind-slash"></div>
+        <div id="reticle-target" class="reticle-target">WALL · Titan Spire Cliff</div>
+      </div>
+
+      <!-- Reel-Inspired Bottom CHARGE Meter (appears during Fist Quake / Wind Charge) -->
+      <div id="charge-meter" class="charge-meter" hidden style="--charge: 0;">
+        <span id="charge-label" class="charge-label">CHARGE</span>
+        <div class="charge-track">
+          <div class="charge-fill"></div>
+        </div>
       </div>
 
       <!-- Transient Status Toast -->
@@ -177,56 +182,54 @@
 
       <!-- 360° Cosmic Space Finale Plaque -->
       <div id="finale-banner" class="finale-banner" hidden>
-        <p class="finale-kicker">360° ROOM CAPTURED · REALITY DISSOLVED</p>
+        <p class="finale-kicker">360° WORLD CAPTURED · REALITY DISSOLVED</p>
         <h2>Floating Inside 360° Space</h2>
-        <p class="finale-sub">Drag or turn around 360° — restore your room whenever you're ready.</p>
+        <p class="finale-sub">Drag or turn 360° around your cosmic void — generate a new island or restore your room anytime.</p>
         <button id="btn-finale-restore" type="button" class="btn btn-primary">
-          Restore Room &amp; Return
+          Restore World &amp; Return
         </button>
       </div>
 
-      <!-- Sleek Single-Row Floating Bottom Dock -->
-      <nav class="command-rail" aria-label="Destruction powers and quick semantic targets">
-        <div class="rail-group" role="group" aria-label="Spatial powers">
-          <button type="button" class="rail-btn is-active" data-mode="shoot" aria-pressed="true">
-            <svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
-              <circle cx="10" cy="10" r="6" />
-              <circle cx="10" cy="10" r="2" fill="currentColor" />
+      <!-- Sleek Single-Row Anime Technique Dock -->
+      <nav class="command-rail" aria-label="Anime destruction techniques">
+        <div class="rail-group" role="group" aria-label="Active technique">
+          <button type="button" class="rail-btn rail-btn-slice is-active" data-mode="wind-slash" aria-pressed="true">
+            <svg aria-hidden="true" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M2.5 14.5 L17.5 5.5" stroke-linecap="round" />
             </svg>
-            <span>Blast</span>
+            <span>Dismantle</span>
           </button>
-          <button type="button" class="rail-btn" data-mode="grab" aria-pressed="false">
-            <svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
-              <path d="M6 10V5.5a1.5 1.5 0 0 1 3 0V9m0-4.5a1.5 1.5 0 0 1 3 0V9m0-3.5a1.5 1.5 0 0 1 3 0V12a5 5 0 0 1-5 5H9a4 4 0 0 1-3.6-2.3L4 11.5a1.4 1.4 0 0 1 2-1.5Z" />
+          <button type="button" class="rail-btn rail-btn-quake" data-mode="quake" aria-pressed="false">
+            <svg aria-hidden="true" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9">
+              <polygon points="10,2 12.5,7 18,6 14,10.5 17.5,16 11.5,14 9,18.5 7.5,13 2,14.5 6,10 3,4.5 8.5,6.8" />
             </svg>
-            <span>Rip</span>
+            <span>Quake Fist</span>
+          </button>
+          <button type="button" class="rail-btn" data-mode="shoot" aria-pressed="false">
+            <svg aria-hidden="true" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9">
+              <circle cx="10" cy="10" r="6" />
+              <circle cx="10" cy="10" r="2.2" fill="currentColor" />
+            </svg>
+            <span>Hollow</span>
           </button>
           <button type="button" class="rail-btn rail-btn-portal" data-mode="portal" aria-pressed="false">
-            <svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
-              <ellipse cx="10" cy="10" rx="5.5" ry="7.5" />
-              <ellipse cx="10" cy="10" rx="2.5" ry="4" stroke-dasharray="2 2" />
+            <svg aria-hidden="true" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8">
+              <ellipse cx="10" cy="10" rx="5.2" ry="7.2" />
             </svg>
             <span>Portal</span>
           </button>
-          <button type="button" class="rail-btn rail-btn-wind" data-mode="wind-slash" aria-pressed="false">
-            <svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9">
-              <path d="M3 14.5 L17 5.5" stroke-linecap="round" />
-              <path d="M5 17 L15 10.5" stroke-opacity="0.55" stroke-linecap="round" />
-            </svg>
-            <span>Slice</span>
-          </button>
           <button type="button" class="rail-btn rail-btn-hole" data-mode="black-hole" aria-pressed="false">
-            <svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
-              <circle cx="10" cy="10" r="3.4" fill="currentColor" />
+            <svg aria-hidden="true" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8">
+              <circle cx="10" cy="10" r="3.2" fill="currentColor" />
               <ellipse cx="10" cy="10" rx="8.5" ry="3" transform="rotate(-18 10 10)" />
             </svg>
             <span>Black Hole</span>
           </button>
         </div>
 
-        <div class="rail-divider" aria-hidden="true"></div>
+        <div id="room-quick-divider" class="rail-divider" aria-hidden="true" hidden></div>
 
-        <div class="rail-group" role="group" aria-label="Quick surface targets">
+        <div id="room-quick-group" class="rail-group" role="group" aria-label="Room semantic targets" hidden>
           <button id="cmd-crack-window" type="button" class="semantic-btn">Window</button>
           <button id="cmd-destroy-wall" type="button" class="semantic-btn">Wall</button>
           <button id="cmd-destroy-ceiling" type="button" class="semantic-btn">Ceiling</button>
@@ -234,55 +237,55 @@
       </nav>
     </div>
 
-    <!-- On-Demand Voice & Control Popover -->
-    <section id="commands-popover" popover="auto" class="commands-popover" aria-label="Voice commands and controls">
+    <!-- On-Demand Keys & Voice Popover -->
+    <section id="commands-popover" popover="auto" class="commands-popover" aria-label="Controls and gestures">
       <header class="popover-header">
-        <h2>Gestures, Voice &amp; Keys</h2>
-        <button type="button" class="icon-close" popovertarget="commands-popover" popovertargetaction="hide" aria-label="Close reference">
+        <h2>Anime WebXR Controls</h2>
+        <button type="button" class="icon-close" popovertarget="commands-popover" popovertargetaction="hide" aria-label="Close">
           ×
         </button>
       </header>
       <dl class="ref-list">
         <div>
-          <dt>Index Pinch / Click</dt>
-          <dd>Shoot kinetic pulse to blast walls, windows &amp; ceiling</dd>
+          <dt>Dismantle / <kbd>E</kbd></dt>
+          <dd>2-Hand Middle-Finger Pinch + Flick (or hold/release <kbd>E</kbd>, move mouse to tilt straight cut)</dd>
         </div>
         <div>
-          <dt>Fist Grab (Rip)</dt>
-          <dd>Tear chunks off walls or grab &amp; hurl debris to break glass</dd>
+          <dt>Quake Fist / <kbd>F</kbd></dt>
+          <dd>Hold closed fist to fill CHARGE bar → release for Manga Starburst &amp; Fireball</dd>
         </div>
         <div>
-          <dt>Ring Pinch</dt>
-          <dd>Anchor a stereoscopic Spatial Portal on any surface</dd>
+          <dt>Hollow Pinch</dt>
+          <dd>Thumb + Index Pinch / Click to fire cracking energy orbs into cliffs &amp; walls</dd>
         </div>
         <div>
-          <dt>2-Hand Mid Pinch / <kbd>E</kbd></dt>
-          <dd>Hold to aim the straight laser cut plane, release to Slice!</dd>
+          <dt>Spatial Portal</dt>
+          <dd>Thumb + Ring Pinch to anchor a 3D parallax rift on any mountain or wall</dd>
         </div>
         <div>
-          <dt>2 Palms / <kbd>B</kbd></dt>
-          <dd>Black Hole 360° room scan → vortex collapse → space finale</dd>
+          <dt>Black Hole / <kbd>B</kbd></dt>
+          <dd>Face both open palms together to 360°-scan &amp; sink the world into deep space</dd>
         </div>
         <div>
-          <dt>Voice &amp; Hotkeys</dt>
-          <dd>“Crack the window” (<kbd>1</kbd>) · “Destroy my wall” (<kbd>2</kbd>) · “Destroy my ceiling” (<kbd>3</kbd>) · “Restore” (<kbd>R</kbd>)</dd>
+          <dt>New Island / <kbd>N</kbd></dt>
+          <dd>Procedurally generates a fresh cel-shaded anime valley &amp; Japanese dojo</dd>
         </div>
         <div>
           <dt>Look &amp; Move</dt>
-          <dd>Drag to look 360° · <kbd>WASD</kbd> to walk · Left palm up in Quest 3 for Wrist Dock</dd>
+          <dd>Drag to look 360° · <kbd>WASD</kbd> to move · Left palm up in Quest 3 for 3D Wrist Dock</dd>
         </div>
       </dl>
     </section>
 
-    <!-- Native Modal Dialog: 4-Step Interactive Onboarding Walkthrough -->
+    <!-- Native Modal Dialog: 4-Step Interactive Onboarding -->
     <dialog id="onboarding-dialog" class="onboarding-dialog" closedby="any" aria-labelledby="onboarding-title">
       <header class="dialog-header">
         <div>
-          <p class="eyebrow">INTERACTIVE ONBOARDING</p>
-          <h1 id="onboarding-title">Master Your Spatial Powers</h1>
+          <p class="eyebrow">ANIME WEBXR ONBOARDING</p>
+          <h1 id="onboarding-title">Master Every Technique</h1>
         </div>
         <form method="dialog">
-          <button type="submit" value="close" class="icon-close" aria-label="Close onboarding guide">
+          <button type="submit" value="close" class="icon-close" aria-label="Close onboarding">
             ×
           </button>
         </form>
@@ -295,106 +298,84 @@
       <div class="onboarding-body">
         <article class="ob-slide" data-step="0">
           <figure class="ob-visual">
-            <svg role="img" viewBox="0 0 320 176" aria-label="3D LiDAR wave scanning walls, window, and ceiling locked to Spatial Anchors">
-              <title>Room Scan and Spatial Anchors</title>
-              <rect x="28" y="20" width="264" height="132" rx="10" fill="none" stroke="currentColor" stroke-opacity="0.22" stroke-width="2" />
-              <path d="M28 152 L92 110 L228 110 L292 152" fill="none" stroke="#7ce5ff" stroke-width="2" stroke-opacity="0.72" />
-              <path d="M28 20 L92 52 L228 52 L292 20" fill="none" stroke="#f2a950" stroke-width="2" stroke-opacity="0.72" />
-              <rect x="92" y="52" width="136" height="58" fill="rgba(124,229,255,0.08)" stroke="#7ce5ff" stroke-width="2" />
-              <circle cx="160" cy="81" r="8" fill="#f2a950" />
-              <circle cx="160" cy="81" r="24" fill="none" stroke="#7ce5ff" stroke-dasharray="5 4" stroke-width="1.6" />
-              <text x="160" y="138" text-anchor="middle" fill="#b8cadb" font-family="monospace" font-size="11">3D LIDAR SCAN · SPATIAL ANCHOR LOCK</text>
+            <svg role="img" viewBox="0 0 320 172" aria-label="Straight crimson-cyan Dismantle blade slicing a cel-shaded mountain cliff with manga impact lines">
+              <title>Dismantle Straight Slice and Impact Frame</title>
+              <polygon points="48,148 112,34 176,148" fill="#6f7f91" stroke="#0f1420" stroke-width="3" />
+              <polygon points="154,148 214,52 272,148" fill="#5c9446" stroke="#0f1420" stroke-width="3" />
+              <line x1="22" y1="98" x2="298" y2="66" stroke="#ff2c55" stroke-width="5" stroke-linecap="round" />
+              <line x1="34" y1="96" x2="286" y2="68" stroke="#ffffff" stroke-width="2" />
+              <text x="160" y="164" text-anchor="middle" fill="#eef4fa" font-family="monospace" font-size="11">STRAIGHT DISMANTLE SLICE · IMPACT FRAME</text>
             </svg>
           </figure>
           <div class="ob-copy">
-            <h2>1. Real-Time Room Scan &amp; Anchors</h2>
+            <h2>1. Straight Dismantle &amp; Impact Frames</h2>
             <p>
-              A 3D LiDAR wave maps your Quest 3 <strong>walls, windows, ceiling, floor, and
-              furniture</strong> and locks breaches, slices, and portals to persistent
-              <strong>WebXR Spatial Anchors</strong>.
-            </p>
-            <p class="ob-tip">
-              Turn your <strong>left palm toward your face</strong> anytime in VR to open your 3D
-              Palm Command Dock.
+              Pinch <strong>Thumb + Middle Finger on BOTH hands</strong> (or hold <kbd>E</kbd>) to
+              project a razor-straight cut line, then flick to trigger a monochrome
+              <strong>Manga Impact Frame</strong> and physically shear entire cliff peaks and dojo
+              roofs clean off!
             </p>
           </div>
         </article>
 
         <article class="ob-slide" data-step="1" hidden>
           <figure class="ob-visual">
-            <svg role="img" viewBox="0 0 320 176" aria-label="Hand index pinch shooting kinetic pulse and shattering a window pane">
-              <title>Blast, Rip, and Voice Destruction</title>
-              <rect x="174" y="24" width="110" height="118" rx="6" fill="rgba(124,229,255,0.08)" stroke="#7ce5ff" stroke-width="2" />
-              <path d="M229 82 L195 48 M229 82 L268 44 M229 82 L274 110 M229 82 L192 124 M229 82 L229 34" stroke="#e4f9ff" stroke-width="1.8" />
-              <circle cx="229" cy="82" r="15" fill="none" stroke="#e4f9ff" stroke-opacity="0.7" />
-              <circle cx="72" cy="90" r="22" fill="none" stroke="#f2a950" stroke-width="2" />
-              <path d="M96 86 L212 82" stroke="#f2a950" stroke-width="3" stroke-dasharray="10 6" />
-              <circle cx="218" cy="82" r="6" fill="#ffd28a" />
-              <text x="160" y="160" text-anchor="middle" fill="#f2a950" font-family="monospace" font-size="11">INDEX PINCH · FIST RIP/THROW · VOICE</text>
+            <svg role="img" viewBox="0 0 320 172" aria-label="Closed fist filling CHARGE meter and detonating a jagged comic starburst with lightning">
+              <title>Quake Fist Charge and Starburst Shatter</title>
+              <polygon points="160,18 176,56 220,44 192,80 232,110 182,108 168,146 146,110 96,118 128,82 96,46 142,58" fill="#ffffff" stroke="#ff2c55" stroke-width="3" />
+              <circle cx="160" cy="84" r="20" fill="#52e5ff" />
+              <rect x="80" y="148" width="160" height="12" rx="3" fill="#18202c" stroke="#ffffff" stroke-width="1.5" />
+              <rect x="82" y="150" width="126" height="8" rx="2" fill="#ff2c55" />
             </svg>
           </figure>
           <div class="ob-copy">
-            <h2>2. Blast, Rip &amp; Speak Commands</h2>
+            <h2>2. Closed-Fist Quake Charge</h2>
             <p>
-              <strong>Index-Pinch</strong> blasts material-specific fractures. Make a
-              <strong>Fist</strong> to tear slabs off walls and hurl debris that shatters glass on
-              impact.
-            </p>
-            <p class="ob-tip">
-              Speak naturally: <strong>“Crack the window”</strong>,
-              <strong>“Destroy my wall”</strong>, or <strong>“Destroy my ceiling”</strong>.
+              Hold a <strong>Closed Fist</strong> (or hold <kbd>F</kbd> / click in Quake mode) to
+              fill the bottom <strong>CHARGE</strong> meter. Release to shatter the air with a
+              jagged manga starburst, crackling lightning arcs, and a cel-shaded cartoon fireball!
             </p>
           </div>
         </article>
 
         <article class="ob-slide" data-step="2" hidden>
           <figure class="ob-visual">
-            <svg role="img" viewBox="0 0 320 176" aria-label="Two hands holding thumb and middle finger pinch launching a razor-straight wind slice">
-              <title>Two-Hand Middle-Finger Straight Wind Slice</title>
-              <circle cx="88" cy="116" r="16" fill="rgba(117,246,255,0.14)" stroke="#75f6ff" stroke-width="2" />
-              <circle cx="232" cy="116" r="16" fill="rgba(117,246,255,0.14)" stroke="#75f6ff" stroke-width="2" />
-              <polygon points="52,72 160,56 268,40 160,64" fill="rgba(215,254,255,0.95)" />
-              <line x1="46" y1="73" x2="274" y2="39" stroke="#75f6ff" stroke-width="2" stroke-opacity="0.7" />
-              <text x="160" y="156" text-anchor="middle" fill="#75f6ff" font-family="monospace" font-size="11">2-HAND MIDDLE PINCH → RAZOR-STRAIGHT SLICE</text>
+            <svg role="img" viewBox="0 0 320 172" aria-label="Arena switch between Cel-Shaded Anime Island VR and Spatial-Anchored Meta Quest 3 AR Room">
+              <title>Anime Island VR and Quest 3 AR Room</title>
+              <rect x="24" y="26" width="124" height="108" rx="8" fill="#2876c9" stroke="#eef4fa" stroke-width="2" />
+              <polygon points="36,120 74,62 112,120" fill="#7b8899" />
+              <rect x="172" y="26" width="124" height="108" rx="8" fill="#161c26" stroke="#7ce5ff" stroke-width="2" />
+              <circle cx="234" cy="80" r="18" fill="none" stroke="#f2a950" stroke-dasharray="5 3" stroke-width="2" />
+              <text x="86" y="152" text-anchor="middle" fill="#eef4fa" font-family="monospace" font-size="10">ANIME ISLAND (VR)</text>
+              <text x="234" y="152" text-anchor="middle" fill="#7ce5ff" font-family="monospace" font-size="10">MY ROOM (QUEST 3 AR)</text>
             </svg>
           </figure>
           <div class="ob-copy">
-            <h2>3. Portals &amp; Straight Wind Slice</h2>
+            <h2>3. Anime Island VR &amp; Quest 3 Room AR</h2>
             <p>
-              <strong>Ring-Pinch</strong> anchors a 3D parallax Portal. Hold
-              <strong>Thumb + Middle Finger on BOTH hands</strong> to project a straight laser cut
-              line, then flick to cleave cleanly across multiple walls and windows in one line!
-            </p>
-            <p class="ob-tip">
-              In Desktop Sandbox, hold <kbd>E</kbd> and move your mouse slightly to tilt the
-              straight cut plane before releasing.
+              Tap <strong>NEW ISLAND</strong> anytime to generate a brand-new cel-shaded valley, or
+              switch to <strong>MY ROOM (AR)</strong> to unleash these exact anime powers on your
+              real Meta Quest 3 walls, windows, and ceiling using live Spatial Anchors!
             </p>
           </div>
         </article>
 
         <article class="ob-slide" data-step="3" hidden>
           <figure class="ob-visual">
-            <svg role="img" viewBox="0 0 320 176" aria-label="Black hole accretion disk scanning a 360-degree room sphere into deep space">
+            <svg role="img" viewBox="0 0 320 172" aria-label="Black hole accretion disk scanning and sinking the 360-degree world into deep space">
               <title>Black Hole 360-Degree Space Finale</title>
               <ellipse cx="160" cy="84" rx="92" ry="25" fill="none" stroke="#f2a950" stroke-width="3" transform="rotate(-14 160 84)" />
               <ellipse cx="160" cy="84" rx="64" ry="17" fill="none" stroke="#7ce5ff" stroke-width="1.8" stroke-dasharray="6 4" transform="rotate(-14 160 84)" />
-              <circle cx="160" cy="84" r="23" fill="#05070b" stroke="#ffd89e" stroke-width="2.5" />
-              <circle cx="62" cy="40" r="2.2" fill="#eef6ff" />
-              <circle cx="262" cy="36" r="2.5" fill="#7ce5ff" />
-              <circle cx="248" cy="130" r="2" fill="#f2a950" />
-              <text x="160" y="158" text-anchor="middle" fill="#ffd28a" font-family="monospace" font-size="11">360° ROOM SCAN → VORTEX SINK → FLOATING SPACE</text>
+              <circle cx="160" cy="84" r="22" fill="#05070b" stroke="#ffd89e" stroke-width="2.5" />
+              <text x="160" y="156" text-anchor="middle" fill="#ffd28a" font-family="monospace" font-size="11">360° SCAN → VORTEX SINK → FLOATING SPACE</text>
             </svg>
           </figure>
           <div class="ob-copy">
-            <h2>4. Black Hole 360° Space Finale</h2>
+            <h2>4. Black Hole 360° Finale</h2>
             <p>
               Face <strong>both open palms together</strong> (or press <kbd>B</kbd> / say
-              <strong>“Black hole”</strong>) to 360°-scan your destroyed room, swirl it into the
-              singularity, and float weightlessly inside 360° cosmic space.
-            </p>
-            <p class="ob-tip">
-              Say <strong>“Restore room”</strong> or click <strong>Restore</strong> anytime to
-              rebuild your room.
+              <strong>“Black hole”</strong>) to 360°-scan the entire island or your room, sink it
+              into the singularity, and float weightlessly inside 360° deep space.
             </p>
           </div>
         </article>

@@ -302,13 +302,13 @@ export class WindSlashSystem {
     this.activeWaves.push({
       group,
       bladeMat,
-      velocity: dir.clone().multiplyScalar(19.5 + power * 4.5),
+      velocity: dir.clone().multiplyScalar(28.0 + power * 8.0),
       direction: dir,
       bladeAxis: axis,
       cutPlaneNormal,
       age: 0,
-      maxAge: 0.78,
-      width,
+      maxAge: 1.15,
+      width: width * 1.35,
       hitSurfaceIds: new Set<string>()
     });
 
@@ -318,7 +318,17 @@ export class WindSlashSystem {
   public update(
     dt: number,
     elapsedTime: number,
-    onCutSurface?: (surface: RoomSurface) => void
+    onCutSurface?: (
+      surface: RoomSurface,
+      hitPoint: THREE.Vector3,
+      direction: THREE.Vector3,
+      bladeAxis: THREE.Vector3
+    ) => void,
+    customRaycast?: (
+      origin: THREE.Vector3,
+      direction: THREE.Vector3,
+      maxDist: number
+    ) => { surface: RoomSurface; point: THREE.Vector3; normal: THREE.Vector3; distance: number } | null
   ): void {
     if (this.isCharging) {
       this.chargeCore.rotation.x += dt * (7 + this.chargePower * 10);
@@ -329,7 +339,9 @@ export class WindSlashSystem {
       }
     }
 
-    // Dense 7-ray fan along the straight blade span so adjacent walls, windows, and ceilings
+    const rayFn = customRaycast ?? ((o, d, dist) => this.room.raycastSurfaces(o, d, dist));
+
+    // Dense 7-ray fan along the straight blade span so adjacent walls, windows, and mountain tiers
     // get one continuous mathematically straight slice!
     const sampleFracs = [-0.46, -0.31, -0.15, 0, 0.15, 0.31, 0.46];
 
@@ -347,7 +359,7 @@ export class WindSlashSystem {
           .copy(wave.group.position)
           .addScaledVector(wave.bladeAxis, sampleFracs[s] * wave.width);
 
-        const hit = this.room.raycastSurfaces(_sampleOrigin, wave.direction, stepDist + 0.38);
+        const hit = rayFn(_sampleOrigin, wave.direction, stepDist + 0.65);
         if (hit && !wave.hitSurfaceIds.has(hit.surface.id)) {
           wave.hitSurfaceIds.add(hit.surface.id);
           this.destruction.applyWindSlashCut(
@@ -356,14 +368,14 @@ export class WindSlashSystem {
             hit.normal,
             wave.cutPlaneNormal,
             wave.bladeAxis,
-            wave.width * 0.9
+            wave.width * 0.95
           );
-          onCutSurface?.(hit.surface);
+          onCutSurface?.(hit.surface, hit.point, wave.direction, wave.bladeAxis);
         }
       }
 
       wave.group.position.addScaledVector(wave.velocity, dt);
-      const grow = 1 + t * 0.45;
+      const grow = 1 + t * 0.95;
       wave.group.scale.set(grow, grow, grow);
 
       // Emit GPU-instanced aerodynamic streaks along straight blade
