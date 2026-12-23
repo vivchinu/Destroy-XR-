@@ -4,15 +4,15 @@ export interface OnboardingUICallbacks {
   onEnterXR: (options: { enableVoice: boolean; enableCamera: boolean }) => void;
   onEnterSandbox: (options: { enableVoice: boolean; enableCamera: boolean }) => void;
   onSelectMode: (mode: PowerMode) => void;
-  onSemanticCommand: (cmd: 'crack-window' | 'destroy-wall' | 'destroy-ceiling' | 'restore-room') => void;
+  onSemanticCommand: (cmd: 'crack-window' | 'destroy-wall' | 'destroy-ceiling' | 'restore-room' | 'rescan-room') => void;
   onToggleVoice: () => void;
   onToggleMute: () => void;
 }
 
 /**
- * Manages the Launch Studio overlay, accessible 4-step native `<dialog>`
- * Onboarding Walkthrough, live semantic reticle readout, mission checklist,
- * toast announcements, and the bottom tactile Power & Command Rail.
+ * Manages the Launch Studio overlay, accessible 4-step `<dialog>` onboarding,
+ * slim single-line Smart Onboarding Cue pill, zero-thrash reticle readout,
+ * and streamlined single-row floating spatial dock.
  */
 export class OnboardingUI {
   private launchScreen = document.getElementById('launch-screen') as HTMLElement;
@@ -30,6 +30,7 @@ export class OnboardingUI {
   private btnEnterXr = document.getElementById('btn-enter-xr') as HTMLButtonElement;
   private btnEnterSandbox = document.getElementById('btn-enter-sandbox') as HTMLButtonElement;
   private btnHudXr = document.getElementById('btn-hud-xr') as HTMLButtonElement;
+  private btnScanRoom = document.getElementById('btn-scan-room') as HTMLButtonElement;
   private btnVoiceToggle = document.getElementById('btn-voice-toggle') as HTMLButtonElement;
   private voiceLabel = document.getElementById('voice-label') as HTMLElement;
   private btnMuteToggle = document.getElementById('btn-mute-toggle') as HTMLButtonElement;
@@ -44,6 +45,7 @@ export class OnboardingUI {
   private finaleBanner = document.getElementById('finale-banner') as HTMLElement;
 
   private missionPanel = document.getElementById('mission-panel') as HTMLElement;
+  private cueText = document.getElementById('cue-text') as HTMLElement;
   private btnDismissMission = document.getElementById('btn-dismiss-mission') as HTMLButtonElement;
 
   private dialog = document.getElementById('onboarding-dialog') as HTMLDialogElement;
@@ -57,6 +59,7 @@ export class OnboardingUI {
 
   private currentStep = 0;
   private toastTimer: number | null = null;
+  private lastReticleText = '';
 
   constructor(private readonly callbacks: OnboardingUICallbacks) {
     this.setupDialogFallbacks();
@@ -64,12 +67,7 @@ export class OnboardingUI {
     this.renderStep(0);
   }
 
-  /**
-   * Implements Modern Web Guidance progressive fallbacks for `commandfor`
-   * (Invoker Commands) and `closedby="any"` on browsers without native support.
-   */
   private setupDialogFallbacks(): void {
-    // Invoker Commands fallback
     if (!('commandForElement' in HTMLButtonElement.prototype)) {
       document.querySelectorAll<HTMLButtonElement>('button[command="show-modal"][commandfor]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -83,7 +81,6 @@ export class OnboardingUI {
       });
     }
 
-    // `closedby="any"` light-dismiss fallback (Safari)
     if (!('closedBy' in HTMLDialogElement.prototype)) {
       const outside = (e: PointerEvent, dlg: HTMLDialogElement) => {
         const r = dlg.getBoundingClientRect();
@@ -114,6 +111,7 @@ export class OnboardingUI {
     this.btnEnterXr.addEventListener('click', () => this.callbacks.onEnterXR(getOptions()));
     this.btnHudXr.addEventListener('click', () => this.callbacks.onEnterXR(getOptions()));
     this.btnEnterSandbox.addEventListener('click', () => this.callbacks.onEnterSandbox(getOptions()));
+    this.btnScanRoom.addEventListener('click', () => this.callbacks.onSemanticCommand('rescan-room'));
 
     this.btnVoiceToggle.addEventListener('click', () => this.callbacks.onToggleVoice());
     this.btnMuteToggle.addEventListener('click', () => this.callbacks.onToggleMute());
@@ -143,7 +141,6 @@ export class OnboardingUI {
       this.callbacks.onSemanticCommand('destroy-ceiling');
     });
 
-    // Onboarding modal stepper controls
     this.btnObPrev.addEventListener('click', () => {
       if (this.currentStep > 0) this.renderStep(this.currentStep - 1);
     });
@@ -182,22 +179,21 @@ export class OnboardingUI {
     } else {
       this.capXr.textContent = 'Desktop Sandbox';
       this.capXr.dataset.state = 'fallback';
-      // Swap primary emphasis cleanly on non-XR browsers so desktop users see instant entry
       this.btnEnterXr.classList.remove('btn-primary');
       this.btnEnterXr.classList.add('btn-secondary');
       this.btnEnterSandbox.classList.remove('btn-secondary');
       this.btnEnterSandbox.classList.add('btn-primary');
       this.launchStatus.textContent = caps.isSecureContext
-        ? 'No Quest headset detected on this browser — launch the interactive 3D Room Sandbox now, or open this HTTPS URL inside Meta Quest Browser.'
-        : 'WebXR requires HTTPS on Quest 3 (run `npm run dev:quest`). Interactive 3D Sandbox is ready right here.';
+        ? 'No headset detected here — launch the interactive 3D Room Sandbox now, or open this HTTPS URL in Meta Quest Browser.'
+        : 'WebXR requires HTTPS on Quest 3 (`npm run dev:quest`). The 3D Room Sandbox is ready right here.';
     }
 
     this.capAnchors.textContent = caps.supportsImmersiveAR
       ? 'Planes · Meshes · Anchors'
-      : 'Simulated Spatial Lock';
+      : 'Spatial Anchor Sim';
     this.capAnchors.dataset.state = caps.supportsImmersiveAR ? 'ready' : 'fallback';
 
-    this.capVoice.textContent = caps.hasSpeechRecognition ? 'Web Speech Ready' : 'Button & Gesture Mode';
+    this.capVoice.textContent = caps.hasSpeechRecognition ? 'Web Speech Ready' : 'Gesture & Dock Mode';
     this.capVoice.dataset.state = caps.hasSpeechRecognition ? 'ready' : 'fallback';
     if (!caps.hasSpeechRecognition) {
       this.optVoice.checked = false;
@@ -231,6 +227,8 @@ export class OnboardingUI {
   }
 
   public setTargetReadout(text: string): void {
+    if (text === this.lastReticleText) return;
+    this.lastReticleText = text;
     this.reticleTarget.textContent = text;
   }
 
@@ -240,27 +238,43 @@ export class OnboardingUI {
 
   public setVoiceState(listening: boolean): void {
     this.btnVoiceToggle.setAttribute('aria-pressed', String(listening));
-    this.voiceLabel.textContent = listening ? 'Listening…' : 'Voice Off';
+    this.voiceLabel.textContent = listening ? 'Listening' : 'Voice';
   }
 
   public setMuteState(muted: boolean): void {
     this.btnMuteToggle.setAttribute('aria-pressed', String(muted));
-    this.btnMuteToggle.textContent = muted ? 'Audio Muted' : 'Audio On';
+    this.btnMuteToggle.textContent = muted ? 'Muted' : 'Audio';
   }
 
+  /**
+   * Updates the 5 sleek progress dots AND dynamically prompts only the next
+   * uncompleted move in one clean line.
+   */
   public updateProgress(progress: OnboardingProgress): void {
     document.getElementById('step-room')?.setAttribute('data-done', String(progress.roomLocked));
     document.getElementById('step-damage')?.setAttribute('data-done', String(progress.surfaceDamaged));
     document.getElementById('step-portal')?.setAttribute('data-done', String(progress.portalOpened));
     document.getElementById('step-wind')?.setAttribute('data-done', String(progress.windSlashed));
     document.getElementById('step-blackhole')?.setAttribute('data-done', String(progress.blackHoleTriggered));
+
+    if (!progress.surfaceDamaged) {
+      this.cueText.innerHTML = 'Next: Click a surface or tap <strong>Window / Wall / Ceiling</strong>';
+    } else if (!progress.portalOpened) {
+      this.cueText.innerHTML = 'Next: Select <strong>Portal</strong> &amp; click any wall to anchor a rift';
+    } else if (!progress.windSlashed) {
+      this.cueText.innerHTML = 'Next: Hold &amp; release <kbd>E</kbd> (or tap <strong>Slice</strong>) for a razor-straight Wind Slice';
+    } else if (!progress.blackHoleTriggered) {
+      this.cueText.innerHTML = 'Finale: Tap <strong>Black Hole</strong> (or press <kbd>B</kbd>) to 360°-scan &amp; sink your room';
+    } else {
+      this.cueText.innerHTML = 'All spatial powers mastered — wreck freely or hit <strong>Scan Room</strong>';
+    }
   }
 
   public setFinaleBannerVisible(visible: boolean): void {
     this.finaleBanner.hidden = !visible;
   }
 
-  public showToast(message: string, durationMs = 3600): void {
+  public showToast(message: string, durationMs = 3000): void {
     this.toastBanner.textContent = message;
     this.toastBanner.hidden = false;
     this.announcer.textContent = message;

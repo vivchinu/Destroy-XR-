@@ -16,6 +16,12 @@ import { OnboardingUI } from './ui/OnboardingUI';
 import { DesktopSimulator } from './sim/DesktopSimulator';
 import type { OnboardingProgress, PowerMode, QuestXRFrame, SemanticSurfaceType } from './types/xr';
 
+// Module-level scratch vectors to keep main renderLoop 100% GC-free
+const _camPos = new THREE.Vector3();
+const _camDir = new THREE.Vector3();
+const _rightVec = new THREE.Vector3();
+const _jitter = new THREE.Vector3();
+
 class DestroyXRApp {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
@@ -60,13 +66,18 @@ class DestroyXRApp {
       alpha: true,
       powerPreference: 'high-performance'
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    // Cap DPR at 1.5 for crisp visuals + rock-solid 60/90fps with zero GPU thermal throttling
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     // Transparent clear color is mandatory for Meta Quest 3 Color Passthrough!
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.xr.enabled = true;
+    // Enable Fixed Foveated Rendering on Meta Quest 3 for smoother stereo 90Hz performance
+    if (typeof this.renderer.xr.setFoveation === 'function') {
+      this.renderer.xr.setFoveation(0.5);
+    }
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(
@@ -75,7 +86,6 @@ class DestroyXRApp {
       0.05,
       90
     );
-    // Add camera to scene so camera-attached desktop simulator hands render
     this.scene.add(this.camera);
 
     this.setupLighting();
@@ -83,7 +93,7 @@ class DestroyXRApp {
     // Instantiate modular subsystems
     this.sound = new SoundEngine();
     this.xrManager = new XRSessionManager();
-    this.anchors = new SpatialAnchorManager();
+    this.anchors = new SpatialAnchorManager(this.scene);
     this.room = new RoomUnderstanding(this.scene);
     this.hands = new HandGestureTracker(this.scene);
     this.destruction = new DestructionSystem(this.scene, this.room, this.anchors, this.sound);
@@ -93,24 +103,29 @@ class DestroyXRApp {
     this.voice = new VoiceCommandEngine();
     this.spatialUI = new SpatialDiegeticUI(this.scene);
 
+    // Pre-compile all destruction, straight-slice, and portal GLSL shaders at startup
+    // so the very first hit/slice has ZERO frame hitch!
+    this.destruction.warmUp(this.renderer, this.scene, this.camera);
+    this.windSlash.warmUp(this.renderer, this.scene, this.camera);
+    this.portals.warmUp(this.renderer, this.scene, this.camera);
+
     // Desktop & 2D fallback interactive simulator
     this.simulator = new DesktopSimulator(canvas, this.camera, {
       onFirePrimary: (origin, dir, mode) => this.handleDesktopPrimaryAction(origin, dir, mode),
-      onWindCharge: (active, ratio, mid, span) => {
-        this.windSlash.setChargeState(active, ratio, mid, span);
+      onWindCharge: (active, ratio, mid, span, aimDir) => {
+        this.windSlash.setChargeState(active, ratio, mid, span, aimDir);
       },
       onWindSlash: (origin, dir, axis, power) => {
         this.windSlash.launchSlash(origin, dir, axis, power);
-        this.markProgress('windSlashed', 'Wind Cleave unleashed! (/ah/ vacuum slash)');
+        this.markProgress('windSlashed', 'Razor-straight Wind Slice unleashed!');
       },
       onGrabToggle: (origin, dir) => this.handleDesktopGrab(origin, dir),
       onTriggerBlackHole: (pos) => this.igniteBlackHole(pos),
       onQuickCommand: (cmd) => this.executeSemanticAction(cmd)
     });
-    // Keep desktop controls paused while launch studio card is open
     this.simulator.setEnabled(false);
 
-    // Pre-launch & HUD Onboarding UI
+    // Pre-launch & Sleek Active HUD UI
     this.ui = new OnboardingUI({
       onEnterXR: (opts) => void this.launchMixedReality(opts),
       onEnterSandbox: (opts) => void this.launchDesktopSandbox(opts),
@@ -130,23 +145,20 @@ class DestroyXRApp {
   }
 
   private setupLighting(): void {
-    const ambient = new THREE.AmbientLight(0xd8e4f2, 0.55);
+    const ambient = new THREE.AmbientLight(0xdce7f5, 0.65);
     this.scene.add(ambient);
 
-    const hemi = new THREE.HemisphereLight(0xe4effa, 0x3b352f, 1.35);
+    const hemi = new THREE.HemisphereLight(0xe4effa, 0x3b352f, 1.3);
     this.scene.add(hemi);
 
-    // Warm architectural ceiling cove key light
     const coveLight = new THREE.PointLight(0xffe1b8, 3.2, 15, 1.25);
     coveLight.position.set(0, 2.75, 0.25);
     this.scene.add(coveLight);
 
-    // Cool twilight fill streaming from the panoramic front window
-    const windowLight = new THREE.DirectionalLight(0x9bd3f5, 1.15);
+    const windowLight = new THREE.DirectionalLight(0x9bd3f5, 1.1);
     windowLight.position.set(0, 2.1, -3.4);
     this.scene.add(windowLight);
 
-    // Subtle warm lamp rim accent near desk
     const deskLampLight = new THREE.PointLight(0xffad5c, 1.35, 5.5, 1.6);
     deskLampLight.position.set(0.3, 1.25, -1.9);
     this.scene.add(deskLampLight);
@@ -163,7 +175,7 @@ class DestroyXRApp {
     if (options.enableCamera) {
       const ok = await this.blackHole.enableLiveCameraScan();
       if (!ok) {
-        this.ui.showToast('Camera stream unavailable — 360° spatial cubemap capture will be used.');
+        this.ui.showToast('Camera unavailable — using 360° spatial cubemap capture.');
       }
     }
 
@@ -172,9 +184,9 @@ class DestroyXRApp {
         this.isInActiveExperience = true;
         this.simulator.setEnabled(false);
         this.room.setPassthroughMode(isAR);
-        this.ui.enterActiveView(isAR ? 'Meta Quest 3 AR' : 'Immersive VR');
+        this.anchors.lockRoomOrigin(this.room.roomGroup);
+        this.ui.enterActiveView(isAR ? 'Quest 3 AR' : 'Immersive VR');
 
-        // Restore any persisted spatial portals from prior Quest 3 sessions
         void this.anchors.restoreSavedAnchors(session, (kind, anchor) => {
           if (kind === 'portal') {
             const portalObj = this.portals.spawnPortal(
@@ -187,19 +199,17 @@ class DestroyXRApp {
           }
         });
 
-        // Show floating 3D in-headset guided onboarding checklist
         window.setTimeout(() => {
           this.spatialUI.showXROnboarding(this.progress, this.camera);
         }, 700);
 
-        // If user has not run Quest Room Setup after 6s, provide invisible calibrated room cage
         if (isAR) {
           this.xrCageTimeout = window.setTimeout(() => {
             if (this.room.getRealXRSurfaceCount() === 0) {
               this.room.activateVirtualCageInAR();
               this.notify('Virtual spatial room cage active — crack window, wall, or ceiling anytime.');
             }
-          }, 6200);
+          }, 6000);
         }
 
         if (options.enableVoice) {
@@ -214,7 +224,7 @@ class DestroyXRApp {
         this.spatialUI.hideXROnboarding();
         this.room.setPassthroughMode(false);
         this.simulator.setEnabled(this.isInActiveExperience);
-        this.ui.showLaunchView('XR session ended — you can re-enter Quest 3 AR or continue in 3D Sandbox.');
+        this.ui.showLaunchView('XR session ended — re-enter Quest 3 AR or explore the 3D Sandbox.');
         this.isInActiveExperience = false;
       },
       onStatus: (msg) => {
@@ -223,7 +233,6 @@ class DestroyXRApp {
       }
     });
 
-    // Seamless fallback if clicked on a non-headset browser
     if (!started) {
       await this.launchDesktopSandbox(options);
     }
@@ -233,10 +242,12 @@ class DestroyXRApp {
     this.sound.unlock();
     this.isInActiveExperience = true;
     this.room.setPassthroughMode(false);
+    this.anchors.lockRoomOrigin(this.room.roomGroup);
     this.simulator.setEnabled(true);
-    this.ui.enterActiveView('3D Room Sandbox');
+    this.ui.enterActiveView('3D Sandbox');
     this.ui.updateProgress(this.progress);
-    this.room.triggerScanPulse(1.6);
+    this.camera.getWorldPosition(_camPos);
+    this.room.triggerScanPulse(2.2, _camPos);
     this.sound.playScanPulse();
 
     if (options.enableCamera) {
@@ -250,7 +261,7 @@ class DestroyXRApp {
       this.startVoiceListening();
     }
 
-    this.notify('Room locked. Click to shoot, drag to look 360°, hold E for Wind Slash, or press B for Black Hole.');
+    this.notify('Room locked & scanned — click to blast, hold E for straight slice, press B for Black Hole.');
   }
 
   private handleModeSelect(mode: PowerMode): void {
@@ -262,20 +273,20 @@ class DestroyXRApp {
       if (wasSame) {
         this.simulator.triggerChoreographedWindSlash();
       } else {
-        this.notify('Wind Slash armed — click room or hold & release E (two-hand middle-finger pinch in Quest 3).');
+        this.notify('Straight Slice armed — hold & release E (move mouse to angle) or click to cleave.');
       }
     } else if (mode === 'black-hole') {
       if (wasSame) {
         this.igniteBlackHole(this.simulator.getAimPoint(1.85));
       } else {
-        this.notify('Black Hole 360° armed — click anywhere in the room (or press B) to open the singularity.');
+        this.notify('Black Hole 360° armed — click room (or press B) to scan & sink your room.');
       }
     } else if (mode === 'portal') {
-      this.notify('Spatial Portal armed — click any wall, floor, or ceiling to anchor a dimensional portal.');
+      this.notify('Portal armed — click any wall, floor, or ceiling to anchor a dimensional rift.');
     } else if (mode === 'grab') {
-      this.notify('Rip & Throw armed — click to tear chunks off surfaces & fling props across the room.');
+      this.notify('Rip & Throw armed — click to tear chunks off surfaces & hurl them into windows!');
     } else {
-      this.notify('Kinetic Pulse armed — aim at windows, walls, or ceiling and click to blast.');
+      this.notify('Kinetic Blast armed — aim at window, wall, or ceiling and click.');
     }
   }
 
@@ -286,6 +297,7 @@ class DestroyXRApp {
       return;
     }
     this.destruction.fireProjectile(origin, dir);
+    this.simulator.addImpactImpulse(0.24);
   }
 
   private handleDesktopGrab(origin: THREE.Vector3, dir: THREE.Vector3): void {
@@ -294,10 +306,11 @@ class DestroyXRApp {
       const grabbed = this.destruction.startGrab(origin, dir, 'right');
       if (grabbed) {
         this.desktopGrabHolding = true;
+        this.simulator.addImpactImpulse(0.22);
         this.markProgress('surfaceDamaged', 'Ripped chunk loose — click again to hurl it!');
       }
     } else {
-      const throwVel = dir.clone().multiplyScalar(5.8).add(new THREE.Vector3(0, 1.2, 0));
+      const throwVel = dir.clone().multiplyScalar(6.5).add(new THREE.Vector3(0, 1.2, 0));
       this.destruction.releaseGrab(throwVel, 'right');
       this.desktopGrabHolding = false;
       this.notify('Chunk hurled across the room!');
@@ -309,20 +322,16 @@ class DestroyXRApp {
     const hit = this.room.raycastSurfaces(origin, dir, 12);
     if (hit) {
       this.portals.spawnPortal(hit.point, hit.normal, 0.72, true);
+      this.simulator.addImpactImpulse(0.32);
       this.markProgress('portalOpened', `Spatial Portal anchored on ${hit.surface.label}.`);
     } else {
       const pos = origin.clone().addScaledVector(dir.clone().normalize(), 2.1);
       const normal = dir.clone().normalize().negate();
       this.portals.spawnPortal(pos, normal, 0.72, true);
-      this.markProgress('portalOpened', 'Spatial Portal anchored in mid-air.');
+      this.markProgress('portalOpened', 'Spatial Portal anchored in space.');
     }
   }
 
-  /**
-   * Executes semantic room commands from Voice ("crack the window",
-   * "destroy my wall", "destroy my ceiling", "black hole"), the 3D Left-Palm
-   * Wrist Dock, or the bottom desktop HUD buttons.
-   */
   private executeSemanticAction(action: VoiceIntent | WristActionId): void {
     this.sound.unlock();
 
@@ -332,36 +341,36 @@ class DestroyXRApp {
     }
 
     if (action === 'rescan-room') {
-      this.room.triggerScanPulse(2.6);
+      this.camera.getWorldPosition(_camPos);
+      this.room.triggerScanPulse(2.6, _camPos);
       this.sound.playScanPulse();
+      const s = this.room.getSemanticSummary();
+      this.notify(
+        `3D LiDAR Room Scan active — ${s.walls} walls · ${s.windows} windows · ${s.ceilings} ceiling · ${s.furniture} objects locked.`
+      );
       void this.xrManager.triggerManualRoomCapture((msg) => this.notify(msg));
       return;
     }
 
     if (action === 'black-hole') {
-      const pos = new THREE.Vector3();
-      const fwd = new THREE.Vector3(0, 0, -1);
-      this.camera.getWorldPosition(pos);
-      fwd.applyQuaternion(this.camera.quaternion).normalize();
-      this.igniteBlackHole(pos.addScaledVector(fwd, 1.8));
+      this.camera.getWorldPosition(_camPos);
+      _camDir.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+      this.igniteBlackHole(_camPos.clone().addScaledVector(_camDir, 1.8));
       return;
     }
 
     if (this.blackHole.stage !== 'idle') {
-      this.notify('You are inside the 360° Cosmic Finale — say "Restore room" to return first.');
+      this.notify('Inside the 360° Cosmic Finale — say "Restore room" or tap Restore to return.');
       return;
     }
 
     if (action === 'wind-slash') {
       if (this.xrManager.isActive()) {
-        const pos = new THREE.Vector3();
-        const fwd = new THREE.Vector3(0, 0, -1);
-        const right = new THREE.Vector3(1, 0.25, 0);
-        this.camera.getWorldPosition(pos);
-        fwd.applyQuaternion(this.camera.quaternion).normalize();
-        right.applyQuaternion(this.camera.quaternion).normalize();
-        this.windSlash.launchSlash(pos.addScaledVector(fwd, 0.65), fwd, right, 1.0);
-        this.markProgress('windSlashed', 'Wind Cleave Slash unleashed!');
+        this.camera.getWorldPosition(_camPos);
+        _camDir.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+        _rightVec.set(1, 0.18, 0).applyQuaternion(this.camera.quaternion).normalize();
+        this.windSlash.launchSlash(_camPos.clone().addScaledVector(_camDir, 0.65), _camDir.clone(), _rightVec.clone(), 1.0);
+        this.markProgress('windSlashed', 'Razor-straight Wind Slice unleashed!');
       } else {
         this.simulator.triggerChoreographedWindSlash();
       }
@@ -369,19 +378,17 @@ class DestroyXRApp {
     }
 
     if (action === 'open-portal') {
-      const pos = new THREE.Vector3();
-      const fwd = new THREE.Vector3(0, 0, -1);
-      this.camera.getWorldPosition(pos);
-      fwd.applyQuaternion(this.camera.quaternion).normalize();
-      this.openPortalAlongRay(pos, fwd);
+      this.camera.getWorldPosition(_camPos);
+      _camDir.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+      this.openPortalAlongRay(_camPos.clone(), _camDir.clone());
       return;
     }
 
     if (action === 'wreck-room') {
       this.triggerSemanticSurfaceDamage('window', 1.25);
-      window.setTimeout(() => this.triggerSemanticSurfaceDamage('wall', 1.2), 220);
-      window.setTimeout(() => this.triggerSemanticSurfaceDamage('ceiling', 1.25), 480);
-      this.notify('Total room breach triggered across window, wall & ceiling!');
+      window.setTimeout(() => this.triggerSemanticSurfaceDamage('wall', 1.2), 200);
+      window.setTimeout(() => this.triggerSemanticSurfaceDamage('ceiling', 1.25), 420);
+      this.notify('Total room breach across window, wall & ceiling!');
       return;
     }
 
@@ -400,45 +407,46 @@ class DestroyXRApp {
   private triggerSemanticSurfaceDamage(targetType: SemanticSurfaceType, intensity: number): void {
     const match = this.room.findSurfaceByIntent(targetType, this.camera);
     if (!match) {
-      this.notify(`No ${targetType} surface detected yet — scan your room or look around.`);
+      this.notify(`No ${targetType} detected yet — tap Scan Room or look around.`);
       return;
     }
 
-    // Offset slightly on repeat strikes so multiple cracks/holes spread dramatically across the surface
-    const jitter = new THREE.Vector3(
-      (Math.random() - 0.5) * Math.min(0.9, match.surface.width * 0.4),
-      (Math.random() - 0.5) * Math.min(0.6, match.surface.height * 0.35),
-      (Math.random() - 0.5) * 0.2
+    _jitter.set(
+      (Math.random() - 0.5) * Math.min(0.85, match.surface.width * 0.38),
+      (Math.random() - 0.5) * Math.min(0.55, match.surface.height * 0.34),
+      (Math.random() - 0.5) * 0.18
     );
-    // Keep offset projected onto the surface tangent plane
-    jitter.addScaledVector(match.hitNormal, -jitter.dot(match.hitNormal));
-    const impactPoint = match.hitPoint.clone().add(jitter);
+    _jitter.addScaledVector(match.hitNormal, -_jitter.dot(match.hitNormal));
+    const impactPoint = match.hitPoint.clone().add(_jitter);
 
     this.destruction.damageSurface(match.surface, impactPoint, match.hitNormal, intensity);
+    this.simulator.addImpactImpulse(targetType === 'ceiling' ? 0.65 : 0.45);
+    this.hands.pulseHaptics('both', 0.72, 90);
 
     const verbs: Record<SemanticSurfaceType, string> = {
-      window: 'Cracked the window',
-      wall: 'Breached the wall',
-      ceiling: 'Collapsed the ceiling',
-      floor: 'Shattered the floor',
-      door: 'Splintered the door',
-      desk: 'Wrecked the desk',
-      couch: 'Tore the couch',
-      furniture: 'Wrecked room object',
+      window: 'Shattered window',
+      wall: 'Breached wall',
+      ceiling: 'Collapsed ceiling',
+      floor: 'Cracked floor',
+      door: 'Splintered door',
+      desk: 'Wrecked desk',
+      couch: 'Tore sofa',
+      furniture: 'Wrecked prop',
       other: 'Damaged surface'
     };
-    this.markProgress('surfaceDamaged', `${verbs[match.surface.semanticType]} (${match.surface.label}).`);
+    this.markProgress('surfaceDamaged', `${verbs[match.surface.semanticType]} · ${match.surface.label}`);
   }
 
   private igniteBlackHole(position: THREE.Vector3): void {
     if (this.blackHole.stage !== 'idle') return;
     this.desktopGrabHolding = false;
+    this.simulator.addImpactImpulse(0.85);
     this.markProgress('blackHoleTriggered', 'Black Hole Singularity ignited!');
     this.spatialUI.hideXROnboarding();
 
     this.blackHole.trigger(position, {
       onStageChange: (stage, message) => {
-        this.notify(message, 5200);
+        this.notify(message, 4800);
         if (stage === 'collapsing') {
           this.destruction.setBreachesVisible(false);
         } else if (stage === 'finale') {
@@ -461,7 +469,8 @@ class DestroyXRApp {
     this.desktopGrabHolding = false;
     this.ui.setFinaleBannerVisible(false);
     this.spatialUI.setFinalePlaqueVisible(false);
-    this.room.triggerScanPulse(1.5);
+    this.camera.getWorldPosition(_camPos);
+    this.room.triggerScanPulse(1.6, _camPos);
     this.sound.playScanPulse();
     this.notify('Room restored — all surfaces & spatial anchors reset.');
   }
@@ -474,12 +483,12 @@ class DestroyXRApp {
       },
       onTranscript: (text) => {
         if (text.length > 2) {
-          this.ui.showToast(`Heard: "${text}"`, 1600);
+          this.ui.showToast(`Heard: "${text}"`, 1500);
         }
       },
       onStateChange: (listening, statusText) => {
         this.ui.setVoiceState(listening);
-        if (statusText) this.ui.showToast(statusText, 2400);
+        if (statusText) this.ui.showToast(statusText, 2200);
       }
     });
   }
@@ -493,12 +502,12 @@ class DestroyXRApp {
       },
       onTranscript: (text) => {
         if (text.length > 2) {
-          this.ui.showToast(`Heard: "${text}"`, 1600);
+          this.ui.showToast(`Heard: "${text}"`, 1500);
         }
       },
       onStateChange: (listening, statusText) => {
         this.ui.setVoiceState(listening);
-        if (statusText) this.ui.showToast(statusText, 2400);
+        if (statusText) this.ui.showToast(statusText, 2200);
       }
     });
   }
@@ -512,7 +521,7 @@ class DestroyXRApp {
     this.notify(toastMsg);
   }
 
-  private notify(message: string, durationMs = 3400): void {
+  private notify(message: string, durationMs = 3000): void {
     this.ui.showToast(message, durationMs);
     this.spatialUI.updateOnboardingProgress(this.progress, message);
   }
@@ -524,7 +533,7 @@ class DestroyXRApp {
   };
 
   /**
-   * Main stereo WebXR / 60fps desktop animation loop.
+   * Main GC-free WebXR 90Hz / Desktop 60Hz loop.
    */
   private renderLoop = (_timestamp: number, xrFrame?: XRFrame): void => {
     const dt = Math.min(0.05, this.clock.getDelta());
@@ -534,24 +543,25 @@ class DestroyXRApp {
     const frame = (xrFrame as QuestXRFrame | undefined) ?? null;
     const refSpace = isXR ? this.renderer.xr.getReferenceSpace() : null;
 
-    // Gentle idle orbital breathing on pre-launch screen so the 3D room feels alive immediately
     if (!this.isInActiveExperience && !isXR) {
       this.camera.position.set(
-        Math.sin(elapsed * 0.22) * 0.45,
-        1.56 + Math.sin(elapsed * 0.4) * 0.04,
-        1.28 + Math.cos(elapsed * 0.22) * 0.2
+        Math.sin(elapsed * 0.22) * 0.42,
+        1.56 + Math.sin(elapsed * 0.4) * 0.035,
+        1.28 + Math.cos(elapsed * 0.22) * 0.18
       );
       this.camera.lookAt(0, 1.5, -2.5);
     }
 
-    // 1. Update live Meta Quest 3 planes, meshes, room capture prompt & spatial anchors
-    this.room.updateFromXRFrame(frame, refSpace, dt);
+    activeCam.getWorldPosition(_camPos);
+
+    // 1. Update live Quest 3 planes, bounded furniture meshes, 3D LiDAR scan wave & anchors
+    this.room.updateFromXRFrame(frame, refSpace, dt, elapsed, _camPos);
     if (isXR) {
       this.xrManager.maybeInitiateRoomCapture(this.room.getRealXRSurfaceCount(), (msg) =>
         this.notify(msg)
       );
-      this.anchors.update(frame, refSpace);
     }
+    this.anchors.update(frame, refSpace, dt);
 
     // 2. Track 25-joint Meta Quest 3 hands & fire gestures
     this.hands.update(frame, refSpace, activeCam, dt, {
@@ -565,7 +575,7 @@ class DestroyXRApp {
       onGrabStart: (handPos, dir, side) => {
         if (this.blackHole.stage !== 'idle') return;
         const ok = this.destruction.startGrab(handPos, dir, side);
-        if (ok) this.markProgress('surfaceDamaged', 'Grabbed debris — swing & open hand to hurl!');
+        if (ok) this.markProgress('surfaceDamaged', 'Ripped chunk — swing & release to hurl!');
       },
       onGrabMove: (handPos, _vel, side) => {
         this.destruction.moveGrab(handPos, side);
@@ -573,14 +583,14 @@ class DestroyXRApp {
       onGrabRelease: (_handPos, vel, side) => {
         this.destruction.releaseGrab(vel, side);
       },
-      onWindChargeUpdate: (active, charge, mid, span) => {
+      onWindChargeUpdate: (active, charge, mid, span, aimDir) => {
         if (this.blackHole.stage !== 'idle') return;
-        this.windSlash.setChargeState(active, charge, mid, span);
+        this.windSlash.setChargeState(active, charge, mid, span, aimDir);
       },
       onWindSlashRelease: (origin, dir, axis, power) => {
         if (this.blackHole.stage !== 'idle') return;
         this.windSlash.launchSlash(origin, dir, axis, power);
-        this.markProgress('windSlashed', 'Two-hand middle-finger Wind Cleave unleashed!');
+        this.markProgress('windSlashed', 'Two-hand straight Wind Slice unleashed!');
       },
       onBlackHoleCharge: (progress, center) => {
         this.blackHole.updateChargePreview(progress, center);
@@ -590,24 +600,23 @@ class DestroyXRApp {
       }
     });
 
-    // 3. Desktop simulator look, walk, and animated hands
+    // 3. Desktop simulator look, walk, animated hands & 3D surface-hugging reticle
     if (!isXR && this.isInActiveExperience) {
       this.simulator.update(dt, elapsed, this.blackHole.stage === 'finale');
       if (this.desktopGrabHolding) {
         this.destruction.moveGrab(this.simulator.getAimPoint(1.15), 'right');
       }
 
-      // Periodically update aimed semantic target readout on reticle (12Hz)
-      if (elapsed - this.lastAimUpdate > 0.08) {
+      if (elapsed - this.lastAimUpdate > 0.06) {
         this.lastAimUpdate = elapsed;
         if (this.blackHole.stage === 'finale') {
           this.ui.setTargetReadout('360° COSMIC VOID · ZERO-GRAVITY');
+          this.room.updateSurfaceReticle(null, this.currentMode, elapsed);
         } else {
-          const origin = new THREE.Vector3();
-          const dir = new THREE.Vector3(0, 0, -1);
-          this.camera.getWorldPosition(origin);
-          dir.applyQuaternion(this.camera.quaternion).normalize();
-          const hit = this.room.raycastSurfaces(origin, dir, 12);
+          this.camera.getWorldPosition(_camPos);
+          _camDir.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+          const hit = this.room.raycastSurfaces(_camPos, _camDir, 12);
+          this.room.updateSurfaceReticle(hit, this.currentMode, elapsed);
           if (hit) {
             this.ui.setTargetReadout(
               `${hit.surface.semanticType.toUpperCase()} · ${hit.surface.label}`
@@ -617,28 +626,47 @@ class DestroyXRApp {
           }
         }
       }
+    } else if (isXR && this.blackHole.stage === 'idle') {
+      // In Quest 3 MR, project the sleek 3D surface-hugging reticle along the right hand aim ray!
+      const aimHand = this.hands.frameState.right.tracked
+        ? this.hands.frameState.right
+        : this.hands.frameState.left.tracked
+          ? this.hands.frameState.left
+          : null;
+      if (aimHand && !aimHand.isPalmFacingUser) {
+        const hit = this.room.raycastSurfaces(aimHand.aimOrigin, aimHand.aimDirection, 12);
+        this.room.updateSurfaceReticle(hit, this.currentMode, elapsed);
+      } else {
+        this.room.updateSurfaceReticle(null, this.currentMode, elapsed);
+      }
+    } else {
+      this.room.updateSurfaceReticle(null, this.currentMode, elapsed);
     }
 
-    // 4. Step physics, destruction, portals, wind slash, and Black Hole 360° Finale
+    // 4. Step physics, GPU-instanced destruction, portals, straight slice & 360° Black Hole
     const bhPos = this.blackHole.getSingularityPosition();
     const bhPull = this.blackHole.getGravityPullStrength();
 
     this.room.updatePropsPhysics(dt, bhPos, bhPull);
     this.destruction.update(dt, elapsed, bhPos, bhPull, (surface) => {
+      this.simulator.addImpactImpulse(0.32);
+      this.hands.pulseHaptics('both', 0.5, 55);
       this.markProgress('surfaceDamaged', `Impacted ${surface.label}.`);
     });
     this.portals.update(dt, elapsed, bhPos, bhPull);
     this.windSlash.update(dt, elapsed, (surface) => {
-      this.markProgress('windSlashed', `Wind Cleave sliced ${surface.label}!`);
+      this.simulator.addImpactImpulse(0.42);
+      this.hands.pulseHaptics('both', 0.7, 75);
+      this.markProgress('windSlashed', `Straight Slice cleaved ${surface.label}!`);
     });
     this.blackHole.update(dt, elapsed, this.renderer, activeCam);
 
-    // 5. Update 3D spatial diegetic UI (in-headset onboarding card & left-palm wrist dock)
+    // 5. Update in-headset 3D diegetic spatial UI
     this.spatialUI.update(dt, activeCam, this.hands.frameState, isXR, (action) => {
       this.executeSemanticAction(action);
     });
 
-    // 6. Sync spatial audio listener & anchor counter badge
+    // 6. Sync spatial audio listener & anchor counter badge (only writes DOM on change)
     this.sound.updateListener(activeCam);
     const anchorCount = this.anchors.getAnchorCount();
     if (anchorCount !== this.lastAnchorCount) {

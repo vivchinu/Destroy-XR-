@@ -140,6 +140,8 @@ export class PortalSystem {
   private portals: SpatialPortal[] = [];
   private idCounter = 0;
   private readonly maxPortals = 6;
+  private portalTemplate: THREE.ShaderMaterial;
+  private sharedDiscGeo = new THREE.PlaneGeometry(1, 1);
 
   constructor(
     scene: THREE.Scene,
@@ -147,7 +149,17 @@ export class PortalSystem {
     private readonly sound: SoundEngine
   ) {
     this.portalsGroup.name = 'DestroyXR_Portals';
+    this.portalTemplate = createPortalInteriorMaterial(0);
     scene.add(this.portalsGroup);
+  }
+
+  public warmUp(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
+    const dummy = new THREE.Mesh(this.sharedDiscGeo, this.portalTemplate);
+    dummy.position.set(0, -40, 0);
+    dummy.scale.setScalar(0.01);
+    scene.add(dummy);
+    renderer.compile(scene, camera);
+    scene.remove(dummy);
   }
 
   public getPortalCount(): number {
@@ -176,15 +188,21 @@ export class PortalSystem {
     group.position.copy(position).addScaledVector(normal, 0.028);
     group.lookAt(group.position.clone().add(normal));
 
-    // Stereoscopic parallax interior disc
-    const interiorMat = createPortalInteriorMaterial(variant);
-    const disc = new THREE.Mesh(new THREE.PlaneGeometry(radius * 2.1, radius * 2.45), interiorMat);
+    // Clone from pre-warmed stereoscopic parallax interior template
+    const interiorMat = this.portalTemplate.clone();
+    interiorMat.uniforms = {
+      uTime: { value: 0 },
+      uOpen: { value: 0 },
+      uVariant: { value: variant }
+    };
+    const disc = new THREE.Mesh(this.sharedDiscGeo, interiorMat);
+    disc.scale.set(radius * 2.1, radius * 2.45, 1);
     group.add(disc);
 
     // Sculpted glowing outer torus rim
     const rimColor = variant === 0 ? 0xff9e44 : 0x52e5f5;
     const ringMesh = new THREE.Mesh(
-      new THREE.TorusGeometry(radius * 0.94, 0.024, 12, 48),
+      new THREE.TorusGeometry(radius * 0.94, 0.022, 10, 36),
       new THREE.MeshBasicMaterial({
         color: rimColor,
         transparent: true,

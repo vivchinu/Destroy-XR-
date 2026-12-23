@@ -437,10 +437,11 @@ export class BlackHoleFinale {
     this.scanShell.visible = false;
     this.finaleGroup.add(this.scanShell);
 
-    // 4. 360° Room Capture RenderTarget + Optional Live Camera Equirectangular Canvas
-    this.cubeRenderTarget = new THREE.WebGLCubeRenderTarget(512, {
-      generateMipmaps: true,
-      minFilter: THREE.LinearMipmapLinearFilter
+    // 4. Fast zero-hitch 360° Room Capture RenderTarget + Optional Live Camera Canvas
+    this.cubeRenderTarget = new THREE.WebGLCubeRenderTarget(256, {
+      generateMipmaps: false,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter
     });
     this.cubeCamera = new THREE.CubeCamera(0.12, 40, this.cubeRenderTarget);
     this.finaleGroup.add(this.cubeCamera);
