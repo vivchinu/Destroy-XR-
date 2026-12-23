@@ -1,0 +1,22 @@
+{
+  "name": "destroy-xr",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Meta Quest 3 WebXR Mixed Reality Room Destruction, Spatial Portals, Two-Hand Wind Cleave, and 360° Black Hole Space Finale",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "dev:quest": "QUEST_HTTPS=1 vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host"
+  },
+  "dependencies": {
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.174.0",
+    "@vitejs/plugin-basic-ssl": "^2.0.0",
+    "typescript": "^5.8.0",
+    "vite": "^6.2.0"
+  }
+}

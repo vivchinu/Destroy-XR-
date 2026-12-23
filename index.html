@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <title>Destroy XR — Meta Quest 3 Spatial Destruction &amp; 360° Black Hole Experience</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2310151d'/%3E%3Ccircle cx='32' cy='32' r='17' fill='none' stroke='%23f2a950' stroke-width='5'/%3E%3Ccircle cx='32' cy='32' r='7' fill='%237ce5ff'/%3E%3C/svg%3E"
+    />
+    <meta
+      name="description"
+      content="Meta Quest 3 WebXR mixed reality experience with hand tracking, spatial anchors, semantic room destruction, dimensional portals, two-hand wind cleave slash, and a 360-degree black hole cosmic finale."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <canvas id="xr-canvas" aria-label="Interactive 3D Mixed Reality Room Viewport"></canvas>
+
+    <!-- Centralized polite screen-reader status region -->
+    <div id="sr-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+
+    <!-- Pre-Launch Spatial Studio Overlay -->
+    <main id="launch-screen" class="launch-screen">
+      <section class="launch-card" aria-labelledby="app-title">
+        <header class="launch-header">
+          <p class="eyebrow">META QUEST 3 · WEBXR MIXED REALITY</p>
+          <h1 id="app-title">DESTROY XR</h1>
+          <p class="lead">
+            Shatter windows, blast through walls and ceilings, anchor dimensional portals, unleash
+            two-hand middle-finger wind slashes, and sink your 360° room into deep space.
+          </p>
+        </header>
+
+        <dl class="capability-strip" aria-label="Device WebXR capabilities">
+          <div class="cap-item">
+            <dt>Headset XR</dt>
+            <dd id="cap-xr">Probing…</dd>
+          </div>
+          <div class="cap-item">
+            <dt>Room &amp; Anchors</dt>
+            <dd id="cap-anchors">Spatial Lock Ready</dd>
+          </div>
+          <div class="cap-item">
+            <dt>Voice Engine</dt>
+            <dd id="cap-voice">Checking…</dd>
+          </div>
+        </dl>
+
+        <div class="launch-options">
+          <label class="toggle-row" for="opt-voice">
+            <input id="opt-voice" type="checkbox" checked />
+            <span>
+              <strong>Voice Commands</strong>
+              <small>Say “crack the window”, “destroy my wall”, “destroy my ceiling”, “black hole”</small>
+            </span>
+          </label>
+
+          <label class="toggle-row" for="opt-camera">
+            <input id="opt-camera" type="checkbox" />
+            <span>
+              <strong>360° Live Camera Blend</strong>
+              <small>Optional Quest 3 / webcam feed blended into the Black Hole 360° room capture</small>
+            </span>
+          </label>
+        </div>
+
+        <div class="launch-actions">
+          <button id="btn-enter-xr" type="button" class="btn btn-primary">
+            Enter Mixed Reality (Quest 3)
+          </button>
+          <button id="btn-enter-sandbox" type="button" class="btn btn-secondary">
+            Explore 3D Room Sandbox
+          </button>
+          <button
+            id="btn-open-onboarding"
+            type="button"
+            class="btn btn-ghost"
+            command="show-modal"
+            commandfor="onboarding-dialog"
+          >
+            Interactive Onboarding Guide
+          </button>
+        </div>
+
+        <p id="launch-status" class="launch-status">
+          Tip: On Meta Quest 3, run Space Setup once so windows, walls, and ceilings lock accurately.
+        </p>
+      </section>
+    </main>
+
+    <!-- Active Interactive HUD (visible in Desktop Sandbox & 2D monitor view) -->
+    <div id="active-hud" class="active-hud" hidden>
+      <header class="hud-top">
+        <div class="hud-identity">
+          <span class="hud-brand">DESTROY XR</span>
+          <span id="hud-mode-badge" class="hud-meta">3D Room Sandbox</span>
+          <span id="hud-anchor-count" class="hud-meta">0 Anchors</span>
+        </div>
+
+        <div class="hud-utilities">
+          <button id="btn-hud-xr" type="button" class="hud-chip" hidden>
+            Enter Quest 3 AR
+          </button>
+          <button id="btn-voice-toggle" type="button" class="hud-chip" aria-pressed="false">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="9" y="3" width="6" height="11" rx="3" />
+              <path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8" />
+            </svg>
+            <span id="voice-label">Voice Off</span>
+          </button>
+          <button
+            id="btn-commands-popover"
+            type="button"
+            class="hud-chip"
+            popovertarget="commands-popover"
+          >
+            Commands
+          </button>
+          <button
+            id="btn-hud-guide"
+            type="button"
+            class="hud-chip"
+            command="show-modal"
+            commandfor="onboarding-dialog"
+          >
+            Guide
+          </button>
+          <button id="btn-mute-toggle" type="button" class="hud-chip" aria-pressed="false" aria-label="Toggle spatial audio">
+            Audio On
+          </button>
+          <button id="btn-restore-room" type="button" class="hud-chip hud-chip-accent">
+            Restore Room
+          </button>
+        </div>
+      </header>
+
+      <!-- Live Aimed Semantic Target Reticle -->
+      <div class="reticle-layer" aria-hidden="true">
+        <div id="reticle-ring" class="reticle-ring"></div>
+        <div id="reticle-target" class="reticle-target">WINDOW · Panoramic Glass Window</div>
+      </div>
+
+      <!-- Compact Live Onboarding Mission Checklist -->
+      <aside id="mission-panel" class="mission-panel" aria-label="Interactive onboarding checklist">
+        <div class="mission-head">
+          <h2>Onboarding Moves</h2>
+          <button id="btn-dismiss-mission" type="button" class="mission-close" aria-label="Hide checklist">
+            ×
+          </button>
+        </div>
+        <ol class="mission-list">
+          <li id="step-room" data-done="true">Spatial Room &amp; Anchors Locked</li>
+          <li id="step-damage" data-done="false">Crack Window / Blast Wall or Ceiling</li>
+          <li id="step-portal" data-done="false">Open a Spatial Portal</li>
+          <li id="step-wind" data-done="false">Unleash Two-Hand Wind Slash (<kbd>E</kbd>)</li>
+          <li id="step-blackhole" data-done="false">Trigger Black Hole 360° Finale (<kbd>B</kbd>)</li>
+        </ol>
+      </aside>
+
+      <!-- Live Voice / Event Status Banner -->
+      <div id="toast-banner" class="toast-banner" role="status" hidden></div>
+
+      <!-- Finale Return Banner (shown once floating inside 360° space) -->
+      <div id="finale-banner" class="finale-banner" hidden>
+        <p class="finale-kicker">360° ROOM CAPTURED · REALITY DISSOLVED</p>
+        <h2>Floating Inside 360° Space</h2>
+        <p class="finale-sub">Drag to look 360° around your cosmic void — or restore your room to play again.</p>
+        <button id="btn-finale-restore" type="button" class="btn btn-primary">
+          Restore Room &amp; Return
+        </button>
+      </div>
+
+      <!-- Bottom Compact Action Rail -->
+      <nav class="command-rail" aria-label="Destruction powers and semantic room commands">
+        <div class="rail-group" role="group" aria-label="Active hand power">
+          <button type="button" class="rail-btn is-active" data-mode="shoot" aria-pressed="true">
+            <span class="rail-title">Shoot</span>
+            <span class="rail-sub">Index Pinch</span>
+          </button>
+          <button type="button" class="rail-btn" data-mode="grab" aria-pressed="false">
+            <span class="rail-title">Rip &amp; Throw</span>
+            <span class="rail-sub">Fist Grab</span>
+          </button>
+          <button type="button" class="rail-btn" data-mode="portal" aria-pressed="false">
+            <span class="rail-title">Portal</span>
+            <span class="rail-sub">Ring Pinch</span>
+          </button>
+          <button type="button" class="rail-btn rail-btn-wind" data-mode="wind-slash" aria-pressed="false">
+            <span class="rail-title">Wind Slash</span>
+            <span class="rail-sub">2-Hand Mid Pinch</span>
+          </button>
+          <button type="button" class="rail-btn rail-btn-hole" data-mode="black-hole" aria-pressed="false">
+            <span class="rail-title">Black Hole 360°</span>
+            <span class="rail-sub">2-Palm Finale</span>
+          </button>
+        </div>
+
+        <div class="rail-divider" aria-hidden="true"></div>
+
+        <div class="rail-group" role="group" aria-label="Instant semantic room commands">
+          <button id="cmd-crack-window" type="button" class="semantic-btn">
+            Crack Window
+          </button>
+          <button id="cmd-destroy-wall" type="button" class="semantic-btn">
+            Destroy Wall
+          </button>
+          <button id="cmd-destroy-ceiling" type="button" class="semantic-btn">
+            Collapse Ceiling
+          </button>
+        </div>
+      </nav>
+    </div>
+
+    <!-- On-Demand Voice & Keyboard Popover -->
+    <section id="commands-popover" popover="auto" class="commands-popover" aria-label="Voice commands and controls">
+      <header class="popover-header">
+        <h2>Voice &amp; Control Reference</h2>
+        <button type="button" class="icon-close" popovertarget="commands-popover" popovertargetaction="hide" aria-label="Close reference">
+          ×
+        </button>
+      </header>
+      <dl class="ref-list">
+        <div>
+          <dt>“Crack the window”</dt>
+          <dd>Spiderweb fractures + falling glass shards (Key <kbd>1</kbd>)</dd>
+        </div>
+        <div>
+          <dt>“Destroy my wall”</dt>
+          <dd>Recessed 3D breach cavity + concrete rubble (Key <kbd>2</kbd>)</dd>
+        </div>
+        <div>
+          <dt>“Destroy my ceiling”</dt>
+          <dd>Overhead slab collapse into night sky (Key <kbd>3</kbd>)</dd>
+        </div>
+        <div>
+          <dt>“Open portal”</dt>
+          <dd>Anchors a stereoscopic dimensional portal on any surface</dd>
+        </div>
+        <div>
+          <dt>“Wind slash”</dt>
+          <dd>Two-hand middle-finger pinch + flick (Hold/Release <kbd>E</kbd>)</dd>
+        </div>
+        <div>
+          <dt>“Black hole”</dt>
+          <dd>360° room scan → vortex collapse → floating space finale (<kbd>B</kbd>)</dd>
+        </div>
+        <div>
+          <dt>Desktop Look &amp; Move</dt>
+          <dd>Drag mouse to look 360° · <kbd>WASD</kbd> to walk · Click to fire</dd>
+        </div>
+      </dl>
+    </section>
+
+    <!-- Native Modal Dialog for 4-Step Interactive Onboarding Walkthrough -->
+    <dialog id="onboarding-dialog" class="onboarding-dialog" closedby="any" aria-labelledby="onboarding-title">
+      <header class="dialog-header">
+        <div>
+          <p class="eyebrow">INTERACTIVE ONBOARDING</p>
+          <h1 id="onboarding-title">Master Your Spatial Powers</h1>
+        </div>
+        <form method="dialog">
+          <button type="submit" value="close" class="icon-close" aria-label="Close onboarding guide">
+            ×
+          </button>
+        </form>
+      </header>
+
+      <div class="step-progress" role="progressbar" aria-valuemin="1" aria-valuemax="4" aria-valuenow="1" id="onboarding-progress" style="--step-ratio: 0.25;">
+        <div class="step-progress-bar"></div>
+      </div>
+
+      <div class="onboarding-body">
+        <!-- Step 1 -->
+        <article class="ob-slide" data-step="0">
+          <figure class="ob-visual">
+            <svg role="img" viewBox="0 0 320 180" aria-label="Meta Quest 3 room scan wireframe with anchored walls, window, and ceiling">
+              <title>Room Scan and Spatial Anchors</title>
+              <rect x="28" y="22" width="264" height="136" rx="10" fill="none" stroke="currentColor" stroke-opacity="0.24" stroke-width="2" />
+              <path d="M28 158 L92 114 L228 114 L292 158" fill="none" stroke="#7ce5ff" stroke-width="2" stroke-opacity="0.7" />
+              <path d="M28 22 L92 54 L228 54 L292 22" fill="none" stroke="#f2a950" stroke-width="2" stroke-opacity="0.7" />
+              <rect x="92" y="54" width="136" height="60" fill="rgba(124,229,255,0.08)" stroke="#7ce5ff" stroke-width="2" />
+              <circle cx="160" cy="84" r="9" fill="#f2a950" />
+              <circle cx="160" cy="84" r="20" fill="none" stroke="#f2a950" stroke-dasharray="4 4" stroke-width="1.5" />
+              <text x="160" y="138" text-anchor="middle" fill="#b8cadb" font-family="monospace" font-size="11">ANCHORED SEMANTIC ROOM LOCK</text>
+            </svg>
+          </figure>
+          <div class="ob-copy">
+            <h2>1. Lock Your Real Room</h2>
+            <p>
+              In Meta Quest 3 Passthrough, Destroy XR reads your scanned <strong>walls, windows,
+              ceiling, floor, and furniture</strong> and pins every crack and portal to physical
+              <strong>WebXR Spatial Anchors</strong>.
+            </p>
+            <p class="ob-tip">
+              Turn your <strong>left palm toward your face</strong> anytime in VR to unfurl your 3D
+              Palm Command Dock.
+            </p>
+          </div>
+        </article>
+
+        <!-- Step 2 -->
+        <article class="ob-slide" data-step="1" hidden>
+          <figure class="ob-visual">
+            <svg role="img" viewBox="0 0 320 180" aria-label="Hand index pinch shooting kinetic pulse and cracking a window pane">
+              <title>Index Pinch Shoot and Voice Destruction</title>
+              <rect x="174" y="28" width="110" height="118" rx="6" fill="rgba(124,229,255,0.08)" stroke="#7ce5ff" stroke-width="2" />
+              <path d="M229 86 L195 52 M229 86 L268 48 M229 86 L274 114 M229 86 L192 128 M229 86 L229 38" stroke="#e4f9ff" stroke-width="1.8" />
+              <circle cx="229" cy="86" r="16" fill="none" stroke="#e4f9ff" stroke-opacity="0.7" />
+              <circle cx="72" cy="94" r="24" fill="none" stroke="#f2a950" stroke-width="2" />
+              <path d="M96 90 L212 86" stroke="#f2a950" stroke-width="3" stroke-dasharray="10 6" />
+              <circle cx="218" cy="86" r="6" fill="#ffd28a" />
+              <text x="72" y="142" text-anchor="middle" fill="#f2a950" font-family="monospace" font-size="11">INDEX PINCH / VOICE</text>
+            </svg>
+          </figure>
+          <div class="ob-copy">
+            <h2>2. Shoot, Rip &amp; Command Surfaces</h2>
+            <p>
+              <strong>Index-Pinch</strong> shoots kinetic pulses. Make a <strong>Fist</strong> to
+              grab, rip slabs off walls, and hurl debris across the room.
+            </p>
+            <p class="ob-tip">
+              Or speak naturally: say <strong>“Crack the window”</strong>,
+              <strong>“Destroy my wall”</strong>, or <strong>“Destroy my ceiling”</strong>.
+            </p>
+          </div>
+        </article>
+
+        <!-- Step 3 -->
+        <article class="ob-slide" data-step="2" hidden>
+          <figure class="ob-visual">
+            <svg role="img" viewBox="0 0 320 180" aria-label="Two hands holding thumb and middle finger pinch launching a crescent wind slash blade">
+              <title>Two-Hand Middle-Finger Pinch Wind Slash</title>
+              <circle cx="96" cy="116" r="18" fill="rgba(117,246,255,0.14)" stroke="#75f6ff" stroke-width="2" />
+              <circle cx="224" cy="116" r="18" fill="rgba(117,246,255,0.14)" stroke="#75f6ff" stroke-width="2" />
+              <path d="M114 116 C140 96, 180 96, 206 116" fill="none" stroke="#75f6ff" stroke-width="2" stroke-dasharray="5 4" />
+              <path d="M74 62 Q160 12 246 62 Q160 40 74 62 Z" fill="rgba(126,247,255,0.85)" />
+              <text x="160" y="156" text-anchor="middle" fill="#75f6ff" font-family="monospace" font-size="11">BOTH HANDS: THUMB + MIDDLE PINCH → FLICK</text>
+            </svg>
+          </figure>
+          <div class="ob-copy">
+            <h2>3. Portals &amp; /ah/ Wind Cleave</h2>
+            <p>
+              Pinch <strong>Thumb + Ring Finger</strong> to anchor a 3D parallax Portal into any
+              wall. For the signature <strong>Wind Slash</strong>, hold
+              <strong>Thumb + Middle Finger on BOTH hands</strong> to charge swirling wind ribbons,
+              then flick to slice cleanly across the room.
+            </p>
+            <p class="ob-tip">
+              In Desktop Sandbox, hold and release <kbd>E</kbd> (or select Wind Slash) to feel the
+              charge and cleave!
+            </p>
+          </div>
+        </article>
+
+        <!-- Step 4 -->
+        <article class="ob-slide" data-step="3" hidden>
+          <figure class="ob-visual">
+            <svg role="img" viewBox="0 0 320 180" aria-label="Black hole accretion disk scanning a 360-degree room sphere into deep space">
+              <title>Black Hole 360-Degree Room Scan Finale</title>
+              <ellipse cx="160" cy="88" rx="92" ry="26" fill="none" stroke="#f2a950" stroke-width="3" transform="rotate(-14 160 88)" />
+              <ellipse cx="160" cy="88" rx="64" ry="18" fill="none" stroke="#7ce5ff" stroke-width="1.8" stroke-dasharray="6 4" transform="rotate(-14 160 88)" />
+              <circle cx="160" cy="88" r="24" fill="#05070b" stroke="#ffd89e" stroke-width="2.5" />
+              <circle cx="62" cy="44" r="2.2" fill="#eef6ff" />
+              <circle cx="262" cy="40" r="2.5" fill="#7ce5ff" />
+              <circle cx="248" cy="134" r="2" fill="#f2a950" />
+              <circle cx="80" cy="138" r="1.8" fill="#eef6ff" />
+              <text x="160" y="160" text-anchor="middle" fill="#ffd28a" font-family="monospace" font-size="11">360° ROOM SCAN → VORTEX SINK → FLOATING SPACE</text>
+            </svg>
+          </figure>
+          <div class="ob-copy">
+            <h2>4. The 360° Black Hole Finale</h2>
+            <p>
+              Hold <strong>both open palms facing each other</strong> (or say
+              <strong>“Black hole”</strong>) to ignite a gravitational singularity. It sweeps a
+              <strong>360° scan</strong> across your room, captures it onto a 360° sphere, and sinks
+              your entire room into the void — leaving you floating inside 360° cosmic space.
+            </p>
+            <p class="ob-tip">
+              You can return anytime by saying <strong>“Restore room”</strong> or tapping Restore.
+            </p>
+          </div>
+        </article>
+      </div>
+
+      <footer class="dialog-footer">
+        <span id="ob-step-counter" class="step-counter">Step 1 of 4</span>
+        <div class="dialog-actions">
+          <button id="btn-ob-prev" type="button" class="btn btn-ghost" disabled>Back</button>
+          <button id="btn-ob-next" type="button" class="btn btn-primary" autofocus>Next</button>
+        </div>
+      </footer>
+    </dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
