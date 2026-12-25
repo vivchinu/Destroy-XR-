@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import type { RoomSurface, SemanticSurfaceType } from '../types/xr';
 import { AnimeTextureAtlas } from './AnimeTextureAtlas';
 import { sliceGeometryByPlane } from './MeshSlicer';
+import { ModelLibrary, type BakedModelTemplate, type BundledModelId } from './ModelLibrary';
 
-const MAX_ACTIVE_BLOCKS = 175;
+const MAX_ACTIVE_BLOCKS = 240;
 const MAX_CHOP_DEPTH = 3;
 const MAX_SKY_RIFTS = 10;
-const MAX_PETALS = 150;
+const MAX_PETALS = 160;
 const MAX_SKY_SHARDS = 96;
 
 const _v1 = new THREE.Vector3();
@@ -27,12 +28,20 @@ const _zeroScale = new THREE.Vector3(0, 0, 0);
 
 export type IslandBlockCategory = 'mountain' | 'building' | 'tree' | 'person' | 'prop' | 'foliage';
 
-/**
- * A real physically-splittable 3D block (mountain tier, dojo wall, pagoda roof,
- * tree trunk/canopy, anime villager/ronin, tea stall, bridge, or already-sliced
- * fragment!) that supports recursive multi-chop plane splitting, anime
- * delayed-slide separation, and chaotic chain-reaction physics!
- */
+export interface OpenWorldPlace {
+  id: string;
+  name: string;
+  subtitle: string;
+  position: THREE.Vector3;
+  portalDest: THREE.Vector3;
+  portalNormal: THREE.Vector3;
+  discoveryRadius: number;
+  discovered: boolean;
+  beaconColor: number;
+  elevationY: number;
+  beaconMesh?: THREE.Mesh;
+}
+
 export interface DestructibleStructureBlock {
   id: string;
   mesh: THREE.Mesh;
@@ -41,12 +50,14 @@ export interface DestructibleStructureBlock {
   structureGroup: string;
   category: IslandBlockCategory;
   chopDepth: number;
+  canMeshSlice: boolean;
   canSliceAgainAt: number;
   tierY: number;
   isDynamic: boolean;
   isSleeping: boolean;
   isShattered: boolean;
-  /** Brief dramatic anime pause (seconds) before sliced halves slide apart! */
+  isExplosive: boolean;
+  exploded: boolean;
   slicePauseTimer: number;
   pendingVelocity: THREE.Vector3;
   pendingAngular: THREE.Vector3;
@@ -60,15 +71,19 @@ export interface DestructibleStructureBlock {
   fractureMatTint: number;
   primaryMat: THREE.Material;
   createdAt: number;
+  portalCooldown?: number;
 }
 
 interface RoamingPerson {
   groupKey: string;
+  role: string;
   bodyBlock: DestructibleStructureBlock;
   headBlock: DestructibleStructureBlock;
   hatBlock: DestructibleStructureBlock;
+  propBlock?: DestructibleStructureBlock;
   originX: number;
   originZ: number;
+  groundY: number;
   patrolRadius: number;
   angle: number;
   speed: number;
@@ -76,6 +91,7 @@ interface RoamingPerson {
   panicDir: THREE.Vector3;
   bobPhase: number;
   alive: boolean;
+  isPanickedVisual: boolean;
 }
 
 interface PetalSlot {
@@ -105,13 +121,9 @@ export interface SliceWorldOutcome {
   hitLabel: string;
   category: IslandBlockCategory | 'sky' | 'floor';
   newPieceCount: number;
+  explodedPositions: THREE.Vector3[];
 }
 
-/**
- * Custom GLSL bright daytime cel-shaded anime sky dome with stylized puffy
- * clouds AND up to 10 live shatterable/sliceable Sky Rifts that tear open
- * the daytime heavens to expose swirling deep-space stars & dimensional energy!
- */
 function createShatterableAnimeSkyMaterial(): THREE.ShaderMaterial {
   const riftDirs = Array.from({ length: MAX_SKY_RIFTS }, () => new THREE.Vector4(0, 1, 0, 0));
   const riftAxes = Array.from({ length: MAX_SKY_RIFTS }, () => new THREE.Vector4(1, 0, 0, 0));
@@ -171,7 +183,6 @@ function createShatterableAnimeSkyMaterial(): THREE.ShaderMaterial {
         vec3 d = normalize(vDir);
         float y = clamp(d.y, 0.0, 1.0);
 
-        // Crisp daytime anime sky gradient
         vec3 horizon = vec3(0.70, 0.88, 0.99);
         vec3 midSky = vec3(0.22, 0.58, 0.94);
         vec3 zenith = vec3(0.09, 0.34, 0.78);
@@ -179,7 +190,6 @@ function createShatterableAnimeSkyMaterial(): THREE.ShaderMaterial {
         vec3 sky = mix(horizon, midSky, smoothstep(0.0, 0.36, y));
         sky = mix(sky, zenith, smoothstep(0.30, 0.90, y));
 
-        // Stylized cel-shaded puffy anime clouds
         if (d.y > 0.02) {
           vec2 cloudUv = d.xz / (d.y + 0.24) * 1.15 + vec2(uTime * 0.011 + uSeed * 4.0, uSeed * 2.3);
           float cBase = fbm(cloudUv * 1.45);
@@ -201,7 +211,6 @@ function createShatterableAnimeSkyMaterial(): THREE.ShaderMaterial {
           sky = mix(horizon, vec3(0.15, 0.44, 0.72), smoothstep(0.0, -0.25, d.y));
         }
 
-        // Evaluate live Sky Rifts & Shattered Heaven Cracks!
         float voidMask = 0.0;
         float crackInk = 0.0;
         float energyRim = 0.0;
@@ -213,7 +222,7 @@ function createShatterableAnimeSkyMaterial(): THREE.ShaderMaterial {
           vec3 center = normalize(rd.xyz);
           vec4 ra = uRiftAxes[i];
           float strength = rd.w;
-          float isSlash = ra.w; // > 0.5 = straight sky cleave, <= 0.5 = starburst sky shatter
+          float isSlash = ra.w;
 
           vec3 diff = d - center * dot(d, center);
           float frontGate = smoothstep(0.12, 0.35, dot(d, center));
@@ -235,7 +244,6 @@ function createShatterableAnimeSkyMaterial(): THREE.ShaderMaterial {
             float inkW = openW + 0.015 * endFade;
             float crackW = openW + 0.085 * taper;
 
-            // Jagged branching spider-cracks off the straight sky tear (tapered smoothly to tips!)
             float branch = smoothstep(0.92, 0.99, abs(sin(along * 48.0 + across * 32.0 + float(i))));
 
             voidMask = max(voidMask, smoothstep(openW, openW * 0.42, distLine) * frontGate * endFade);
@@ -243,7 +251,6 @@ function createShatterableAnimeSkyMaterial(): THREE.ShaderMaterial {
             crackInk = max(crackInk, branch * smoothstep(crackW, openW, distLine) * frontGate * endFade * 0.82);
             energyRim = max(energyRim, exp(-abs(distLine - openW) * 58.0) * frontGate * endFade);
           } else {
-            // Radial shattered-glass sky hole
             float angDist = length(diff);
             float angle = atan(diff.y, diff.x + diff.z * 0.65);
             float jag = 0.045 * sin(angle * 7.0 + float(i) * 2.3) + 0.024 * cos(angle * 15.0);
@@ -260,7 +267,6 @@ function createShatterableAnimeSkyMaterial(): THREE.ShaderMaterial {
           }
         }
 
-        // Cosmic starlight & dimensional nebula visible THROUGH the shattered sky!
         if (voidMask > 0.01 || energyRim > 0.01 || crackInk > 0.01) {
           vec2 starUv = vec2(atan(d.z, d.x), asin(clamp(d.y, -1.0, 1.0)));
           float neb = fbm(starUv * 4.5 + vec2(uTime * 0.05, -uTime * 0.03));
@@ -279,7 +285,6 @@ function createShatterableAnimeSkyMaterial(): THREE.ShaderMaterial {
           sky += mix(vec3(0.45, 0.94, 1.0), vec3(1.0, 0.28, 0.56), 0.45 + 0.45 * sin(uTime * 6.0)) * energyRim * 1.15;
         }
 
-        // Subtle dramatic sky darkening if user shatters 5+ tears into the heavens!
         if (uSkyDamage > 0.01) {
           sky = mix(sky, sky * vec3(0.76, 0.72, 0.90), clamp(uSkyDamage * 0.35, 0.0, 0.38));
         }
@@ -291,30 +296,38 @@ function createShatterableAnimeSkyMaterial(): THREE.ShaderMaterial {
 }
 
 /**
- * Richly Populated, Textured, Multi-Chop Cel-Shaded Anime Valley & Village for WebXR:
- * - Real 3D recursive multi-chop slicing (`MeshSlicer`) on buildings, pagoda,
- *   tea stall, bridge, mountains, Sakura & Pine trees, crates, and anime villagers/ronin!
- * - Shatterable daytime sky dome that cracks open to starry space and rains cel sky shards!
- * - GPU-instanced falling Sakura petals & sky glass shards (2 draw calls total) +
- *   auto-sleeping physics & strict active-block pooling for buttery Quest 3 performance.
+ * Sprawling 160m Stylized Cel-Shaded Open World for Meta Quest 3 & Desktop:
+ * - 6 Discoverable Places: Sakura Shrine Village, Whispering Forest, Harbor Dock
+ *   & Sailboat Cove, Twin Dragon Mountain Fortress, Obsidian Duel Arena, and the
+ *   elevated Floating Sky-Ruins Sanctuary (reachable via Spatial Portals!).
+ * - Integrates 14 bundled CC0 stylized `.glb` models (Quaternius CC0-1.0) via
+ *   `ModelLibrary` + live Sketchfab `.glb` drop-in support — auto-cel-shaded
+ *   and physically multi-chop sliceable!
+ * - Populated with expressive stylized anime people (calm -> panicked faces!),
+ *   chain-reaction explosive barrels & bonfires, and a shatterable daytime sky!
  */
 export class AnimeIslandWorld {
   public readonly worldGroup = new THREE.Group();
   public readonly islandGroup = new THREE.Group();
   public readonly blocks: DestructibleStructureBlock[] = [];
+  public readonly places: OpenWorldPlace[] = [];
 
   private atlas: AnimeTextureAtlas;
+  private modelLib: ModelLibrary;
+  private loadedTemplates = new Map<BundledModelId, BakedModelTemplate>();
+  private glbLoaded = false;
+  private glbLoadedCallback?: (count: number) => void;
+
   private skyMesh: THREE.Mesh;
   private skyMat: THREE.ShaderMaterial;
   private oceanMesh: THREE.Mesh;
   private outlineMat: THREE.MeshBasicMaterial;
-  private groundSurface!: RoomSurface;
+  private groundSurfaces: RoomSurface[] = [];
 
   private roamingPeople: RoamingPerson[] = [];
   private skyRiftCursor = 0;
   private skyDamageCount = 0;
 
-  // GPU-instanced Sakura blossoms & falling sky shards (1 draw call each!)
   private petalInst: THREE.InstancedMesh;
   private petalSlots: PetalSlot[] = [];
   private petalCursor = 0;
@@ -323,7 +336,6 @@ export class AnimeIslandWorld {
   private skyShardSlots: SkyShardSlot[] = [];
   private skyShardCursor = 0;
 
-  // Shared cached textured materials (huge draw-call & shader savings!)
   private sharedMaterials: Record<string, THREE.MeshToonMaterial> = {};
   private surfaceCache: RoomSurface[] = [];
   private meshCache: THREE.Mesh[] = [];
@@ -333,9 +345,11 @@ export class AnimeIslandWorld {
   private idCounter = 0;
   private clockSec = 0;
 
-  constructor(scene: THREE.Scene) {
-    this.worldGroup.name = 'DestroyXR_AnimeIsland';
+  constructor(scene: THREE.Scene, onGLBPackReady?: (count: number) => void) {
+    this.worldGroup.name = 'DestroyXR_AnimeOpenWorld';
+    this.glbLoadedCallback = onGLBPackReady;
     this.atlas = new AnimeTextureAtlas();
+    this.modelLib = new ModelLibrary(this.atlas);
     this.outlineMat = new THREE.MeshBasicMaterial({
       color: 0x101520,
       side: THREE.BackSide
@@ -343,15 +357,15 @@ export class AnimeIslandWorld {
 
     this.initSharedMaterials();
 
-    // Shatterable daytime cel-shaded anime sky dome
+    // Expansive 155m Shatterable Daytime Anime Sky Dome
     this.skyMat = createShatterableAnimeSkyMaterial();
-    this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(82, 32, 20), this.skyMat);
+    this.skyMesh = new THREE.Mesh(new THREE.SphereGeometry(155, 32, 20), this.skyMat);
     this.skyMesh.renderOrder = -10;
     this.worldGroup.add(this.skyMesh);
 
-    // Stylized ocean surrounding the valley
+    // Wide cel-shaded ocean surrounding the open-world island archipelago
     this.oceanMesh = new THREE.Mesh(
-      new THREE.CircleGeometry(76, 36),
+      new THREE.CircleGeometry(148, 42),
       new THREE.MeshToonMaterial({
         color: 0xffffff,
         map: this.atlas.water,
@@ -359,15 +373,12 @@ export class AnimeIslandWorld {
       })
     );
     this.oceanMesh.rotation.x = -Math.PI / 2;
-    this.oceanMesh.position.y = -0.4;
+    this.oceanMesh.position.y = -0.45;
     this.worldGroup.add(this.oceanMesh);
 
-    // GPU-instanced fluttering pink Sakura petals & green leaves
-    const petalGeo = new THREE.PlaneGeometry(0.14, 0.09);
-    const petalMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      side: THREE.DoubleSide
-    });
+    // GPU-instanced fluttering Sakura blossoms & leaves
+    const petalGeo = new THREE.PlaneGeometry(0.15, 0.1);
+    const petalMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
     this.petalInst = new THREE.InstancedMesh(petalGeo, petalMat, MAX_PETALS);
     this.petalInst.frustumCulled = false;
     const petalColors = [new THREE.Color(0xffb4d2), new THREE.Color(0xff8eb8), new THREE.Color(0xffe6f0), new THREE.Color(0x9ce34d)];
@@ -389,12 +400,9 @@ export class AnimeIslandWorld {
     if (this.petalInst.instanceColor) this.petalInst.instanceColor.needsUpdate = true;
     this.worldGroup.add(this.petalInst);
 
-    // GPU-instanced falling cel-shaded sky glass shards when you slice/shatter the sky!
-    const shardGeo = new THREE.TetrahedronGeometry(0.28, 0);
-    const shardMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      side: THREE.DoubleSide
-    });
+    // GPU-instanced falling sky glass shards
+    const shardGeo = new THREE.TetrahedronGeometry(0.3, 0);
+    const shardMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
     this.skyShardInst = new THREE.InstancedMesh(shardGeo, shardMat, MAX_SKY_SHARDS);
     this.skyShardInst.frustumCulled = false;
     const skyColors = [new THREE.Color(0x52b0ff), new THREE.Color(0xa6dcff), new THREE.Color(0xf4fbff), new THREE.Color(0x2878d4)];
@@ -420,6 +428,40 @@ export class AnimeIslandWorld {
     scene.add(this.worldGroup);
 
     this.generateIsland(1);
+    void this.preloadGLBAssets();
+  }
+
+  private async preloadGLBAssets(): Promise<void> {
+    const map = await this.modelLib.preloadAllBundled();
+    this.loadedTemplates = map;
+    this.glbLoaded = true;
+    this.populateAllGLBModels();
+    this.glbLoadedCallback?.(map.size);
+  }
+
+  /**
+   * Imports ANY user-chosen Sketchfab / local `.glb` file directly into the open
+   * world right in front of the player — cel-shaded and fully destructible/sliceable!
+   */
+  public async spawnCustomGLBFile(
+    file: File,
+    position: THREE.Vector3,
+    yaw = 0
+  ): Promise<{ name: string; parts: number } | null> {
+    const tpl = await this.modelLib.loadFromFile(file);
+    if (!tpl) return null;
+    const cleanLabel = file.name.replace(/\.(glb|gltf)$/i, '');
+    const count = this.instantiateTemplate(
+      tpl,
+      cleanLabel,
+      `custom-glb-${++this.idCounter}`,
+      'building',
+      position,
+      3.4,
+      yaw,
+      false
+    );
+    return { name: cleanLabel, parts: count };
   }
 
   private initSharedMaterials(): void {
@@ -431,6 +473,7 @@ export class AnimeIslandWorld {
       rockA: new THREE.MeshToonMaterial({ color: 0xe6edf5, map: this.atlas.rock, gradientMap: g }),
       rockB: new THREE.MeshToonMaterial({ color: 0xcfdbe8, map: this.atlas.rock, gradientMap: g }),
       mossRock: new THREE.MeshToonMaterial({ color: 0x7dc252, map: this.atlas.rock, gradientMap: g }),
+      skyStone: new THREE.MeshToonMaterial({ color: 0xdbe9ff, map: this.atlas.rock, gradientMap: g }),
       roofBlue: new THREE.MeshToonMaterial({ color: 0xffffff, map: this.atlas.roofTile, gradientMap: g }),
       roofDark: new THREE.MeshToonMaterial({ color: 0xd0dffc, map: this.atlas.roofTile, gradientMap: g }),
       roofRed: new THREE.MeshToonMaterial({ color: 0xd94b3d, map: this.atlas.roofTile, gradientMap: g }),
@@ -439,6 +482,7 @@ export class AnimeIslandWorld {
       bark: new THREE.MeshToonMaterial({ color: 0xffffff, map: this.atlas.woodBark, gradientMap: g }),
       timber: new THREE.MeshToonMaterial({ color: 0x8f5b3a, map: this.atlas.woodBark, gradientMap: g }),
       crimsonWood: new THREE.MeshToonMaterial({ color: 0xd63c32, gradientMap: g }),
+      explosiveBarrel: new THREE.MeshToonMaterial({ color: 0xe63530, map: this.atlas.woodBark, gradientMap: g }),
       darkCap: new THREE.MeshToonMaterial({ color: 0x1e2636, gradientMap: g }),
       gold: new THREE.MeshToonMaterial({ color: 0xf7c948, gradientMap: g }),
       sakura: new THREE.MeshToonMaterial({ color: 0xffffff, map: this.atlas.sakuraLeaves, gradientMap: g }),
@@ -446,8 +490,10 @@ export class AnimeIslandWorld {
       bushLime: new THREE.MeshToonMaterial({ color: 0xd8f564, map: this.atlas.pineLeaves, gradientMap: g }),
       stone: new THREE.MeshToonMaterial({ color: 0xb0bac7, map: this.atlas.rock, gradientMap: g }),
       lanternGlow: new THREE.MeshBasicMaterial({ color: 0xffe49e }) as unknown as THREE.MeshToonMaterial,
-      skin: new THREE.MeshToonMaterial({ color: 0xf6ccb0, gradientMap: g }),
+      faceCalm: new THREE.MeshToonMaterial({ color: 0xffffff, map: this.atlas.animeFaceCalm, gradientMap: g }),
+      facePanic: new THREE.MeshToonMaterial({ color: 0xffffff, map: this.atlas.animeFacePanic, gradientMap: g }),
       strawHat: new THREE.MeshToonMaterial({ color: 0xe6c36e, map: this.atlas.woodBark, gradientMap: g }),
+      sailorCap: new THREE.MeshToonMaterial({ color: 0xeef5ff, gradientMap: g }),
       kimonoIndigo: new THREE.MeshToonMaterial({ color: 0x4164a8, map: this.atlas.kimono, gradientMap: g }),
       kimonoCrimson: new THREE.MeshToonMaterial({ color: 0xd94c57, map: this.atlas.kimono, gradientMap: g }),
       kimonoJade: new THREE.MeshToonMaterial({ color: 0x49a67a, map: this.atlas.kimono, gradientMap: g }),
@@ -484,14 +530,78 @@ export class AnimeIslandWorld {
     return this.skyDamageCount;
   }
 
+  public getPlaces(): OpenWorldPlace[] {
+    return this.places;
+  }
+
+  public getDiscoveredCount(): number {
+    return this.places.filter((p) => p.discovered).length;
+  }
+
+  /**
+   * Returns floor elevation at `(x, z)` so the player can walk seamlessly on
+   * BOTH the 160m main valley island AND up on the Floating Sky-Ruins Sanctuary!
+   */
+  public getGroundHeightAt(x: number, z: number, currentFootY: number): number {
+    const skyDist = Math.hypot(x - 0, z + 30);
+    if (skyDist < 12.2 && currentFootY > 11.0) {
+      return 15.5;
+    }
+    return 0;
+  }
+
+  /**
+   * Checks if the player has discovered a new Open-World Place by walking or
+   * portaling into its region!
+   */
+  public checkPlaceDiscovery(viewerPos: THREE.Vector3): OpenWorldPlace | null {
+    for (let i = 0; i < this.places.length; i++) {
+      const p = this.places[i];
+      if (p.discovered) continue;
+      const dx = viewerPos.x - p.position.x;
+      const dy = viewerPos.y - (p.elevationY + 1.6);
+      const dz = viewerPos.z - p.position.z;
+      if (Math.hypot(dx, dz) <= p.discoveryRadius && Math.abs(dy) <= 7.5) {
+        p.discovered = true;
+        if (p.beaconMesh) {
+          const mat = p.beaconMesh.material as THREE.MeshBasicMaterial;
+          mat.color.setHex(0xffd25a);
+          mat.opacity = 0.12;
+        }
+        return p;
+      }
+    }
+    return null;
+  }
+
+  public markPlaceDiscovered(placeId: string): OpenWorldPlace | null {
+    const p = this.places.find((item) => item.id === placeId);
+    if (!p) return null;
+    if (!p.discovered) {
+      p.discovered = true;
+      if (p.beaconMesh) {
+        const mat = p.beaconMesh.material as THREE.MeshBasicMaterial;
+        mat.color.setHex(0xffd25a);
+        mat.opacity = 0.12;
+      }
+    }
+    return p;
+  }
+
   public regenerateIsland(): number {
     this.seed += 1;
     this.generateIsland(this.seed);
+    if (this.glbLoaded) {
+      this.populateAllGLBModels();
+    }
     return this.seed;
   }
 
   public restoreIsland(): void {
     this.generateIsland(this.seed);
+    if (this.glbLoaded) {
+      this.populateAllGLBModels();
+    }
   }
 
   private resetSkyRifts(): void {
@@ -506,11 +616,6 @@ export class AnimeIslandWorld {
     this.skyMat.uniforms.uSkyDamage.value = 0;
   }
 
-  /**
-   * DESTRUCTIBLE SKY: Tears a straight dimensional slash OR spiderweb shatter
-   * right across the bright daytime anime sky, exposing cosmic stars behind it
-   * and raining physical cel-shaded blue sky glass shards down onto the valley!
-   */
   public fractureSky(
     worldDirection: THREE.Vector3,
     bladeAxis: THREE.Vector3 | null,
@@ -541,7 +646,6 @@ export class AnimeIslandWorld {
 
     this.skyMat.uniforms.uSkyDamage.value = Math.min(1.0, this.skyDamageCount / 6);
 
-    // Rain cel-shaded sky shards down from the shattered sky tear!
     const origin = (viewerPos ?? new THREE.Vector3(0, 1.7, 2)).clone().addScaledVector(dir, 14);
     if (origin.y < 7) origin.y = 9.5;
     this.spawnSkyShards(origin, kind === 'slash' ? 18 : 26);
@@ -562,11 +666,7 @@ export class AnimeIslandWorld {
         origin.y + (Math.random() - 0.5) * 3.0,
         origin.z + (Math.random() - 0.5) * 6.5
       );
-      s.vel.set(
-        (Math.random() - 0.5) * 3.4,
-        -1.5 - Math.random() * 3.2,
-        (Math.random() - 0.5) * 3.4
-      );
+      s.vel.set((Math.random() - 0.5) * 3.4, -1.5 - Math.random() * 3.2, (Math.random() - 0.5) * 3.4);
       s.rot.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
       s.angVel.set((Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9);
     }
@@ -589,11 +689,7 @@ export class AnimeIslandWorld {
         origin.y + (Math.random() - 0.5) * 1.4,
         origin.z + (Math.random() - 0.5) * 1.6
       );
-      p.vel.set(
-        (Math.random() - 0.5) * 3.6,
-        0.9 + Math.random() * 2.5,
-        (Math.random() - 0.5) * 3.6
-      );
+      p.vel.set((Math.random() - 0.5) * 3.6, 0.9 + Math.random() * 2.5, (Math.random() - 0.5) * 3.6);
       p.rot.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
       p.angVel.set((Math.random() - 0.5) * 7, (Math.random() - 0.5) * 7, (Math.random() - 0.5) * 7);
       this.petalInst.setColorAt(idx, i % 2 === 0 ? colA : colB);
@@ -627,7 +723,9 @@ export class AnimeIslandWorld {
     withOutline = true,
     tint = 0x5c6878,
     chopDepth = 0,
-    cutCapMat: THREE.MeshBasicMaterial | null = null
+    cutCapMat: THREE.MeshBasicMaterial | null = null,
+    isExplosive = false,
+    canMeshSlice = true
   ): DestructibleStructureBlock {
     const outline = withOutline && chopDepth <= 1 ? this.addInkOutline(mesh, 1.035) : null;
     const primaryMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
@@ -652,11 +750,14 @@ export class AnimeIslandWorld {
       structureGroup,
       category,
       chopDepth,
+      canMeshSlice,
       canSliceAgainAt: this.clockSec + 0.085,
       tierY: mesh.position.y,
       isDynamic: false,
       isSleeping: false,
       isShattered: false,
+      isExplosive,
+      exploded: false,
       slicePauseTimer: 0,
       pendingVelocity: new THREE.Vector3(),
       pendingAngular: new THREE.Vector3(),
@@ -684,14 +785,15 @@ export class AnimeIslandWorld {
     const idx = this.blocks.indexOf(block);
     if (idx !== -1) this.blocks.splice(idx, 1);
     this.islandGroup.remove(block.mesh);
-    block.mesh.geometry.dispose();
+    if (block.chopDepth > 0) {
+      block.mesh.geometry.dispose();
+    }
     if (block.cutCapMat) block.cutCapMat.dispose();
     this.surfaceCacheDirty = true;
   }
 
   private pruneBlocksIfNeeded(): void {
     while (this.blocks.length > MAX_ACTIVE_BLOCKS) {
-      // Recycle oldest small chopped fragment first so hero landmarks stay intact
       let candidateIdx = -1;
       let oldest = Infinity;
       for (let i = 0; i < this.blocks.length; i++) {
@@ -717,9 +819,7 @@ export class AnimeIslandWorld {
 
   private ensureSurfaceCache(): void {
     if (!this.surfaceCacheDirty) return;
-    this.surfaceCache = this.groundSurface
-      ? [this.groundSurface, ...this.blocks.map((b) => b.surface)]
-      : this.blocks.map((b) => b.surface);
+    this.surfaceCache = [...this.groundSurfaces, ...this.blocks.map((b) => b.surface)];
     this.meshCache = this.surfaceCache.map((s) => s.mesh);
     this.surfaceCacheDirty = false;
   }
@@ -727,18 +827,16 @@ export class AnimeIslandWorld {
   private clearIsland(): void {
     for (const b of this.blocks) {
       this.islandGroup.remove(b.mesh);
-      b.mesh.geometry.dispose();
+      if (b.chopDepth > 0) b.mesh.geometry.dispose();
       if (b.cutCapMat) b.cutCapMat.dispose();
     }
     while (this.islandGroup.children.length > 0) {
-      const child = this.islandGroup.children[0];
-      this.islandGroup.remove(child);
-      if (child instanceof THREE.Mesh) {
-        child.geometry.dispose();
-      }
+      this.islandGroup.remove(this.islandGroup.children[0]);
     }
     this.blocks.length = 0;
     this.roamingPeople.length = 0;
+    this.groundSurfaces = [];
+    this.places.length = 0;
     this.surfaceCache = [];
     this.meshCache = [];
     this.surfaceCacheDirty = true;
@@ -756,112 +854,370 @@ export class AnimeIslandWorld {
     this.skyShardInst.instanceMatrix.needsUpdate = true;
   }
 
-  private generateIsland(seed: number): void {
-    this.clearIsland();
-    this.skyMat.uniforms.uSeed.value = seed * 1.37;
-
-    // 1. Lush Textured Valley Meadow Plateau
-    const groundMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(32, 36, 0.7, 16),
-      this.sharedMaterials.grass
-    );
-    groundMesh.position.set(0, -0.35, -7);
-    this.groundSurface = {
+  private registerGroundSurface(mesh: THREE.Mesh, label: string, width: number, height: number): void {
+    const surface: RoomSurface = {
       id: `island-floor-${++this.idCounter}`,
       semanticType: 'floor',
-      label: 'Emerald Valley Meadow',
-      mesh: groundMesh,
+      label,
+      mesh,
       normal: new THREE.Vector3(0, 1, 0),
-      width: 64,
-      height: 64,
+      width,
+      height,
       damage: 0,
       isRealXR: false,
       hitCount: 0
     };
-    groundMesh.userData.surface = this.groundSurface;
-    groundMesh.userData.semanticType = 'floor';
-    this.islandGroup.add(groundMesh);
+    mesh.userData.surface = surface;
+    mesh.userData.semanticType = 'floor';
+    this.islandGroup.add(mesh);
+    this.groundSurfaces.push(surface);
+  }
 
-    // Textured Japanese Cobblestone Village Road
-    const pathMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(3.4, 28),
-      this.sharedMaterials.cobble
-    );
-    pathMesh.rotation.x = -Math.PI / 2;
-    pathMesh.position.set(0, 0.016, -11.5);
-    this.islandGroup.add(pathMesh);
+  private setupOpenWorldPlaces(): void {
+    const placeSpecs: Array<Omit<OpenWorldPlace, 'beaconMesh'>> = [
+      {
+        id: 'sakura-village',
+        name: 'Sakura Shrine Village',
+        subtitle: 'Grand Dojo · 3-Story Pagoda · Tea Stall & Torii Plaza',
+        position: new THREE.Vector3(0, 0, -8),
+        portalDest: new THREE.Vector3(0, 0, 1.5),
+        portalNormal: new THREE.Vector3(0, 0, -1),
+        discoveryRadius: 14,
+        discovered: true,
+        beaconColor: 0xffa6c9,
+        elevationY: 0
+      },
+      {
+        id: 'whispering-forest',
+        name: 'Whispering Sakura Forest',
+        subtitle: 'Ancient Shrine Gazebo · Campfires · Forest Scouts',
+        position: new THREE.Vector3(-28, 0, -24),
+        portalDest: new THREE.Vector3(-22, 0, -20),
+        portalNormal: new THREE.Vector3(-0.7, 0, -0.7).normalize(),
+        discoveryRadius: 14,
+        discovered: false,
+        beaconColor: 0x62f28e,
+        elevationY: 0
+      },
+      {
+        id: 'harbor-cove',
+        name: 'Harbor Dock & Sailboat Cove',
+        subtitle: 'Wooden Piers · Stylized Sailboats · Explosive Cargo',
+        position: new THREE.Vector3(34, 0, -18),
+        portalDest: new THREE.Vector3(28, 0, -15),
+        portalNormal: new THREE.Vector3(0.8, 0, -0.5).normalize(),
+        discoveryRadius: 15,
+        discovered: false,
+        beaconColor: 0x45e6ff,
+        elevationY: 0
+      },
+      {
+        id: 'dragon-peaks',
+        name: 'Twin Dragon Mountain Peaks',
+        subtitle: 'Sliceable Cliff Fortress · Giant Katana Relic · Knights',
+        position: new THREE.Vector3(-4, 0, -48),
+        portalDest: new THREE.Vector3(-4, 0, -39),
+        portalNormal: new THREE.Vector3(0, 0, -1),
+        discoveryRadius: 15,
+        discovered: false,
+        beaconColor: 0xff8a3d,
+        elevationY: 0
+      },
+      {
+        id: 'duel-arena',
+        name: 'Obsidian Duel & Training Grounds',
+        subtitle: 'Sparring Ring · Weapon Racks · Rival Warriors',
+        position: new THREE.Vector3(22, 0, 16),
+        portalDest: new THREE.Vector3(16, 0, 12),
+        portalNormal: new THREE.Vector3(0.7, 0, 0.7).normalize(),
+        discoveryRadius: 14,
+        discovered: false,
+        beaconColor: 0xff3b6b,
+        elevationY: 0
+      },
+      {
+        id: 'sky-ruins',
+        name: 'Floating Sky-Ruins Sanctuary',
+        subtitle: 'High in the Clouds — Reachable via Spatial Portals!',
+        position: new THREE.Vector3(0, 15.5, -30),
+        portalDest: new THREE.Vector3(0, 15.5, -24.5),
+        portalNormal: new THREE.Vector3(0, 0, -1),
+        discoveryRadius: 13,
+        discovered: false,
+        beaconColor: 0xffe066,
+        elevationY: 15.5
+      }
+    ];
 
-    // Crossroad plaza path toward Dojo & Tea Stall
-    const crossPath = new THREE.Mesh(
-      new THREE.PlaneGeometry(18, 2.8),
-      this.sharedMaterials.cobble
-    );
-    crossPath.rotation.x = -Math.PI / 2;
-    crossPath.position.set(0.5, 0.014, -7.2);
-    this.islandGroup.add(crossPath);
+    const beaconGeo = new THREE.CylinderGeometry(0.18, 0.72, 26, 8, 1, true);
+    for (const spec of placeSpecs) {
+      let beaconMesh: THREE.Mesh | undefined;
+      if (!spec.discovered) {
+        const beaconMat = new THREE.MeshBasicMaterial({
+          color: spec.beaconColor,
+          transparent: true,
+          opacity: 0.24,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        });
+        beaconMesh = new THREE.Mesh(beaconGeo, beaconMat);
+        beaconMesh.position.set(spec.position.x, spec.elevationY + 13, spec.position.z);
+        this.islandGroup.add(beaconMesh);
+      }
+      this.places.push({ ...spec, beaconMesh });
+    }
+  }
 
-    // Winding Cel-Shaded Blue Stream cutting beneath the Arch Bridge
-    const streamMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(26, 2.6),
-      this.sharedMaterials.water
+  private generateIsland(seed: number): void {
+    this.clearIsland();
+    this.skyMat.uniforms.uSeed.value = seed * 1.37;
+
+    this.setupOpenWorldPlaces();
+
+    // 1. Sprawling 76m-radius Open-World Green Meadow Archipelago Platform
+    const groundMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(64, 72, 0.9, 24),
+      this.sharedMaterials.grass
     );
+    groundMesh.position.set(0, -0.45, -12);
+    this.registerGroundSurface(groundMesh, 'Emerald Open-World Meadow', 130, 130);
+
+    // Main north-south cobblestone road (Sakura Village -> Twin Dragon Mountain Peaks)
+    const mainRoad = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 56), this.sharedMaterials.cobble);
+    mainRoad.rotation.x = -Math.PI / 2;
+    mainRoad.position.set(0, 0.018, -22);
+    this.islandGroup.add(mainRoad);
+
+    // East-west highway (Whispering Forest <-> Sakura Village <-> Harbor Dock Cove)
+    const eastWestRoad = new THREE.Mesh(new THREE.PlaneGeometry(68, 3.0), this.sharedMaterials.cobble);
+    eastWestRoad.rotation.x = -Math.PI / 2;
+    eastWestRoad.position.set(2, 0.016, -16);
+    this.islandGroup.add(eastWestRoad);
+
+    // Diagonal road to Obsidian Duel Arena
+    const arenaRoad = new THREE.Mesh(new THREE.PlaneGeometry(3.0, 28), this.sharedMaterials.cobble);
+    arenaRoad.rotation.x = -Math.PI / 2;
+    arenaRoad.rotation.z = -0.68;
+    arenaRoad.position.set(11, 0.015, 7);
+    this.islandGroup.add(arenaRoad);
+
+    // Winding Cel-Shaded Valley Stream leading out to Harbor Cove
+    const streamMesh = new THREE.Mesh(new THREE.PlaneGeometry(54, 3.2), this.sharedMaterials.water);
     streamMesh.rotation.x = -Math.PI / 2;
-    streamMesh.rotation.z = 0.14;
-    streamMesh.position.set(-1, 0.012, -13.2);
+    streamMesh.rotation.z = 0.1;
+    streamMesh.position.set(10, 0.012, -13.2);
     this.islandGroup.add(streamMesh);
 
-    // 2. Towering Multi-Tier Textured Mountains surrounding the Valley
-    const leftCliffX = -8.4 - this.rand(1) * 2.0;
-    const leftCliffZ = -16.5 - this.rand(2) * 2.5;
-    this.buildSliceableCliffTower('cliff-left', 'Titan Spire Cliff', leftCliffX, leftCliffZ, 5, 3.6);
+    // 2. FLOATING SKY-RUINS SANCTUARY (High in the clouds at y = 15.5!)
+    this.buildFloatingSkySanctuary(0, 15.5, -30);
 
-    const centerPeakX = -0.6 + (this.rand(3) - 0.5) * 4.2;
-    const centerPeakZ = -23.5 - this.rand(4) * 3.0;
-    this.buildSliceableCliffTower('cliff-center', 'Emerald Peak Ridge', centerPeakX, centerPeakZ, 5, 4.4);
-
-    const rightPeakX = 12.2 + this.rand(5) * 2.4;
-    const rightPeakZ = -19.5 - this.rand(6) * 2.8;
-    this.buildSliceableCliffTower('cliff-right', 'Eastern Crag Summit', rightPeakX, rightPeakZ, 4, 3.6);
-
-    const westCliffX = -15.0 - this.rand(7) * 2.0;
-    const westCliffZ = -7.2 + (this.rand(8) - 0.5) * 3.0;
-    this.buildSliceableCliffTower('cliff-west', 'Western Cliff Face', westCliffX, westCliffZ, 4, 3.0);
-
-    // 3. Buildings & Iconic Places (all textured & recursively multi-chop sliceable!)
-    const dojoX = 6.2 + (this.rand(9) - 0.5) * 1.0;
-    const dojoZ = -6.6 - this.rand(10) * 1.2;
-    this.buildJapaneseDojo('dojo-main', dojoX, dojoZ, -0.52);
-
-    // 3-Story Pagoda Watchtower on the left plaza!
-    const pagodaX = -6.8 - this.rand(11) * 1.1;
-    const pagodaZ = -9.4 - this.rand(12) * 1.2;
-    this.buildThreeStoryPagoda('pagoda-west', pagodaX, pagodaZ);
-
-    // Cozy Village Tea & Ramen Stall in left foreground
-    this.buildVillageTeaStall('tea-stall', -4.2, -4.6, 0.42);
-
-    // Crimson Torii Gate + Stone Lanterns along the central road
-    const toriiX = -0.6 + (this.rand(13) - 0.5) * 1.2;
-    const toriiZ = -8.6;
-    this.buildToriiGate('torii-gate', toriiX, toriiZ);
-
-    // Red Wooden Arch Bridge over the valley stream
+    // 3. REGION 1: SAKURA SHRINE VILLAGE (Spawn Courtyard)
+    this.buildJapaneseDojo('dojo-main', 6.4, -6.8, -0.52);
+    this.buildThreeStoryPagoda('pagoda-west', -7.2, -9.8);
+    this.buildVillageTeaStall('tea-stall', -4.2, -4.5, 0.42);
+    this.buildToriiGate('torii-gate', -0.4, -8.6);
     this.buildWoodenBridge('arch-bridge', 0.1, -13.2);
-
-    // Stone Lanterns (Toro) + destructible wooden crates & sake barrels
     this.buildVillageProps();
 
-    // 4. Lush Sliceable Forest: Pink Sakura Cherry Blossoms + Emerald Pines!
+    // 4. REGION 4: TWIN DRAGON MOUNTAIN PEAKS (North Fortress + Ring Peaks)
+    this.buildSliceableCliffTower('cliff-left', 'Titan Spire Cliff', -12.5, -24, 5, 4.2);
+    this.buildSliceableCliffTower('cliff-dragon-w', 'Dragon Peak West', -11.5, -49, 6, 5.0);
+    this.buildSliceableCliffTower('cliff-dragon-e', 'Dragon Peak East', 4.5, -51, 6, 4.8);
+    this.buildSliceableCliffTower('cliff-east', 'Eastern Crag Summit', 24.0, -34, 4, 4.0);
+    this.buildSliceableCliffTower('cliff-west', 'Western Cliff Ridge', -38.0, -10, 4, 3.8);
+    this.buildToriiGate('torii-peaks', -4.0, -40.5);
+
+    // 5. REGION 5: OBSIDIAN DUEL & TRAINING GROUNDS (South-East Arena)
+    this.buildDuelArena(22, 16);
+
+    // 6. LUSH SLICEABLE FOREST (Sakura Village + Whispering Sakura Forest!)
     this.buildSliceableTrees();
 
-    // 5. Populated Stylized Anime Villagers & Straw-Hat Ronin (roaming + panicking + multi-sliceable!)
+    // 7. POPULATED STYLIZED ANIME PEOPLE WITH EXPRESSIVE FACES ACROSS ALL 6 PLACES!
     this.buildRoamingPeople();
 
-    // 6. Foreground Anime Foliage Bushes & Mossy Boulders
+    // 8. Foreground Foliage & Boulders
     this.buildFoliageAndBoulders();
 
     this.surfaceCacheDirty = true;
     this.ensureSurfaceCache();
+  }
+
+  /**
+   * Populates all 6 open-world regions with our 14 real bundled CC0 stylized
+   * `.glb` models — every single one auto-cel-shaded and sliceable!
+   */
+  private populateAllGLBModels(): void {
+    const place = (
+      id: BundledModelId,
+      label: string,
+      category: IslandBlockCategory,
+      pos: [number, number, number],
+      scaleMeters: number,
+      yaw = 0,
+      isExplosive = false
+    ) => {
+      const tpl = this.loadedTemplates.get(id);
+      if (!tpl) return;
+      this.instantiateTemplate(
+        tpl,
+        label,
+        `glb-${id}-${++this.idCounter}`,
+        category,
+        new THREE.Vector3(pos[0], pos[1], pos[2]),
+        scaleMeters,
+        yaw,
+        isExplosive
+      );
+    };
+
+    // --- SAKURA SHRINE VILLAGE (hero foreground GLB props!) ---
+    place('well', 'Village Wishing Well', 'prop', [3.2, 0, -4.4], 2.1, 0.4);
+    place('market_stall', 'Village Market Stand', 'building', [5.2, 0, -11.4], 3.1, -0.7);
+    place('cart', 'Merchant Wooden Cart', 'prop', [-2.8, 0, -11.2], 2.4, 0.65);
+    place('bonfire', 'Village Shrine Bonfire', 'prop', [2.2, 0, -9.2], 1.35, 0, true);
+    place('barrel', 'Explosive Sake Barrel', 'prop', [-2.5, 0, -5.6], 0.95, 0, true);
+    place('barrel', 'Explosive Sake Barrel', 'prop', [3.8, 0, -5.8], 0.95, 0.5, true);
+    place('crate', 'Village Supply Crate', 'prop', [-3.1, 0, -6.1], 0.9, 0.3);
+    place('house', 'Timber Village Cottage', 'building', [-12.5, 0, -4.2], 5.6, 0.72);
+
+    // --- WHISPERING SAKURA FOREST (-28, 0, -24) ---
+    place('gazebo', 'Forest Spirit Gazebo', 'building', [-28, 0, -24], 4.4, 0.35);
+    place('bonfire', 'Forest Campfire', 'prop', [-24.5, 0, -21.5], 1.5, 0, true);
+    place('cart', 'Woodcutter Cart', 'prop', [-25.5, 0, -27.5], 2.5, -0.5);
+    place('tree_1', 'Stylized Forest Tree', 'tree', [-32, 0, -20], 5.8, 0.4);
+    place('tree_4', 'Ancient Maple Tree', 'tree', [-22, 0, -28], 6.4, 1.2);
+    place('tree_1', 'Stylized Forest Tree', 'tree', [-34, 0, -28], 5.5, 2.1);
+    place('tree_4', 'Ancient Maple Tree', 'tree', [-19, 0, -22], 5.4, 0.8);
+    place('knight', 'Forest Ronin Guardian', 'person', [-26.2, 0, -22.5], 2.0, 0.6);
+
+    // --- HARBOR DOCK & SAILBOAT COVE (34, 0, -18) ---
+    place('dock', 'Harbor Timber Pier', 'building', [35.5, 0, -18], 5.8, -1.35);
+    place('boat_sail', 'Stylized Harbor Sailboat', 'prop', [42.5, -0.25, -16.5], 5.4, -0.6);
+    place('boat_sail', 'Coastal Fishing Boat', 'prop', [40.0, -0.25, -24.5], 4.8, 0.45);
+    place('house', 'Harbor Lighthouse Cottage', 'building', [29.5, 0, -22.5], 5.8, -0.8);
+    place('market_stall', 'Fish Market Stand', 'building', [30.5, 0, -13.5], 3.2, -1.2);
+    place('crate', 'Harbor Cargo Crate', 'prop', [33.2, 0, -15.5], 1.1, 0.2);
+    place('barrel', 'Explosive Powder Barrel', 'prop', [33.8, 0, -16.6], 1.0, 0, true);
+    place('barrel', 'Explosive Powder Barrel', 'prop', [32.4, 0, -19.2], 1.0, 0.4, true);
+
+    // --- TWIN DRAGON MOUNTAIN PEAKS (-4, 0, -48) ---
+    place('katana', 'Giant Dragon Monument Katana', 'prop', [-4.0, 0.2, -48.0], 5.4, 0.2);
+    place('bonfire', 'Summit Fire Brazier', 'prop', [-7.2, 0, -45.5], 1.6, 0, true);
+    place('bonfire', 'Summit Fire Brazier', 'prop', [-0.8, 0, -45.5], 1.6, 0, true);
+    place('knight', 'Dragon Peak Guardian', 'person', [-6.2, 0, -46.2], 2.3, 0.35);
+    place('knight', 'Dragon Peak Sentinel', 'person', [-1.8, 0, -46.2], 2.3, -0.35);
+
+    // --- OBSIDIAN DUEL & TRAINING GROUNDS (22, 0, 16) ---
+    place('gazebo', 'Arena Spectator Pavilion', 'building', [28.5, 0, 19.5], 4.2, -2.2);
+    place('katana', 'Arena Champion Blade', 'prop', [22.0, 0.2, 16.0], 2.6, 0.4);
+    place('bonfire', 'Arena Torch Brazier', 'prop', [17.5, 0, 13.5], 1.45, 0, true);
+    place('barrel', 'Explosive Arena Barrel', 'prop', [25.5, 0, 13.2], 1.0, 0, true);
+    place('knight', 'Arena Champion Knight', 'person', [20.5, 0, 17.5], 2.15, -0.8);
+
+    // --- FLOATING SKY-RUINS SANCTUARY (0, 15.5, -30) ---
+    place('gazebo', 'Celestial Sky Shrine', 'building', [0, 15.5, -32.4], 4.6, 0);
+    place('katana', 'Sky-Cleaver Relic Blade', 'prop', [0, 15.6, -31.8], 3.8, 0.25);
+    place('bonfire', 'Celestial Flame Brazier', 'prop', [-3.8, 15.5, -30.5], 1.4, 0, true);
+    place('bonfire', 'Celestial Flame Brazier', 'prop', [3.8, 15.5, -30.5], 1.4, 0, true);
+    place('knight', 'Sky-Ruins Guardian', 'person', [3.2, 15.5, -31.2], 2.2, -0.6);
+
+    this.surfaceCacheDirty = true;
+    this.ensureSurfaceCache();
+  }
+
+  private instantiateTemplate(
+    tpl: BakedModelTemplate,
+    label: string,
+    groupKey: string,
+    category: IslandBlockCategory,
+    worldPos: THREE.Vector3,
+    scaleMeters: number,
+    yaw: number,
+    isExplosive: boolean
+  ): number {
+    const cos = Math.cos(yaw);
+    const sin = Math.sin(yaw);
+    let added = 0;
+
+    for (let i = 0; i < tpl.parts.length; i++) {
+      const part = tpl.parts[i];
+      const lx = part.localCenter.x * scaleMeters;
+      const ly = part.localCenter.y * scaleMeters;
+      const lz = part.localCenter.z * scaleMeters;
+
+      const mesh = new THREE.Mesh(part.geometry, part.material);
+      mesh.position.set(
+        worldPos.x + lx * cos - lz * sin,
+        worldPos.y + ly,
+        worldPos.z + lx * sin + lz * cos
+      );
+      mesh.rotation.y = yaw;
+      mesh.scale.setScalar(scaleMeters);
+
+      const halfH = Math.max(0.14, part.halfSize.y * scaleMeters);
+      const rad = Math.max(0.18, part.radius * scaleMeters);
+      const semantic: SemanticSurfaceType =
+        category === 'building' ? 'wall' : category === 'tree' ? 'wall' : 'furniture';
+
+      this.registerBlock(
+        mesh,
+        semantic,
+        label,
+        groupKey,
+        category,
+        halfH,
+        rad,
+        part.triCount < 900,
+        part.tintHex,
+        0,
+        null,
+        isExplosive,
+        part.triCount <= 1400
+      );
+      added++;
+    }
+    return added;
+  }
+
+  private buildFloatingSkySanctuary(cx: number, cy: number, cz: number): void {
+    // Main floating stone deck walkable at y = cy (15.5)
+    const deck = new THREE.Mesh(new THREE.CylinderGeometry(11.5, 9.2, 1.4, 12), this.sharedMaterials.skyStone);
+    deck.position.set(cx, cy - 0.7, cz);
+    this.registerGroundSurface(deck, 'Floating Sky-Ruins Sanctuary', 23, 23);
+
+    // Tapered floating island rocky underbelly hanging in the sky!
+    const spireUnder = new THREE.Mesh(new THREE.ConeGeometry(8.8, 7.2, 9), this.sharedMaterials.rockA);
+    spireUnder.rotation.x = Math.PI;
+    spireUnder.position.set(cx, cy - 4.9, cz);
+    this.addInkOutline(spireUnder, 1.03);
+    this.islandGroup.add(spireUnder);
+
+    // 6 ancient cel-shaded stone shrine columns circling the sky island (all sliceable!)
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2 + 0.3;
+      const px = cx + Math.cos(ang) * 8.4;
+      const pz = cz + Math.sin(ang) * 8.4;
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 4.2, 7), this.sharedMaterials.skyStone);
+      col.position.set(px, cy + 2.1, pz);
+      this.registerBlock(col, 'wall', 'Sky-Ruins Ancient Pillar', `sky-col-${i}`, 'building', 2.1, 0.55, true, 0xdbe9ff);
+    }
+  }
+
+  private buildDuelArena(cx: number, cz: number): void {
+    const ringFloor = new THREE.Mesh(new THREE.CylinderGeometry(10.5, 11.2, 0.24, 16), this.sharedMaterials.cobble);
+    ringFloor.position.set(cx, 0.12, cz);
+    this.registerGroundSurface(ringFloor, 'Obsidian Duel Arena Floor', 21, 21);
+
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const px = cx + Math.cos(a) * 9.5;
+      const pz = cz + Math.sin(a) * 9.5;
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.95, 3.2, 0.95), this.sharedMaterials.stone);
+      pillar.position.set(px, 1.6, pz);
+      this.registerBlock(pillar, 'wall', 'Duel Arena Pillar', `arena-p-${i}`, 'building', 1.6, 0.72, true, 0x9aa4b2);
+    }
   }
 
   private buildSliceableCliffTower(
@@ -879,7 +1235,7 @@ export class AnimeIslandWorld {
       const ratio = t / tiers;
       const rBottom = baseRadius * (1.0 - ratio * 0.52);
       const rTop = baseRadius * (1.0 - (ratio + 0.85 / tiers) * 0.65);
-      const tierH = 2.15 + (t === tiers - 1 ? 0.9 : 0.35);
+      const tierH = 2.25 + (t === tiers - 1 ? 1.0 : 0.4);
 
       const geo = new THREE.CylinderGeometry(Math.max(0.5, rTop), rBottom, tierH, segs, 1);
       const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -1003,7 +1359,6 @@ export class AnimeIslandWorld {
     awning.rotation.x = 0.16;
     this.registerBlock(awning, 'ceiling', 'Ramen Stall Awning', groupKey, 'building', 0.16, 1.6, true, 0xe6483e);
 
-    // Warm glowing red/gold hanging lanterns
     [-0.95, 0.95].forEach((lx, i) => {
       const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), this.sharedMaterials.lanternGlow);
       lantern.scale.set(0.85, 1.25, 0.85);
@@ -1043,7 +1398,6 @@ export class AnimeIslandWorld {
   }
 
   private buildVillageProps(): void {
-    // Stone Toro Lanterns flanking the central path
     const lanternPositions: Array<[number, number]> = [
       [-2.1, -5.2],
       [2.1, -5.2],
@@ -1060,86 +1414,65 @@ export class AnimeIslandWorld {
       this.registerBlock(cap, 'furniture', `Lantern Roof ${i + 1}`, `lantern-${i}`, 'prop', 0.2, 0.42, true, 0x9aa4b2);
     });
 
-    // Destructible crates & sake barrels near the Tea Stall & Dojo
-    const crateSpecs: Array<[number, number, number]> = [
-      [-2.7, 0.36, -3.5],
-      [-2.15, 0.36, -3.9],
-      [-2.42, 1.04, -3.72],
-      [3.4, 0.38, -5.6],
-      [3.95, 0.38, -5.2]
+    // Bright red explosive kegs in courtyard for instant interactive chain explosions!
+    const kegSpots: Array<[number, number]> = [
+      [-1.9, -3.7],
+      [2.8, -7.2],
+      [19.2, 15.2]
     ];
-    crateSpecs.forEach(([cx, cy, cz], i) => {
-      const isBarrel = i >= 3;
-      const geo = isBarrel ? new THREE.CylinderGeometry(0.32, 0.32, 0.76, 8) : new THREE.BoxGeometry(0.68, 0.68, 0.68);
-      const mesh = new THREE.Mesh(geo, this.sharedMaterials.timber);
-      mesh.position.set(cx, cy, cz);
-      mesh.rotation.y = i * 0.45;
+    kegSpots.forEach(([kx, kz], i) => {
+      const keg = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.82, 8), this.sharedMaterials.explosiveBarrel);
+      keg.position.set(kx, 0.41, kz);
       this.registerBlock(
-        mesh,
+        keg,
         'furniture',
-        isBarrel ? 'Sake Barrel' : 'Wooden Crate',
-        `crate-${i}`,
+        'Explosive Crimson Keg',
+        `keg-${i}`,
         'prop',
-        0.36,
+        0.41,
         0.42,
         true,
-        0x8f5b3a
+        0xe63530,
+        0,
+        null,
+        true
       );
     });
   }
 
-  /**
-   * Builds 11 tall, richly textured Sakura Cherry Blossom & Emerald Pine trees
-   * whose trunks and canopies can each be sliced multiple times mid-air!
-   */
   private buildSliceableTrees(): void {
     const specs: Array<{ x: number; z: number; h: number; sakura: boolean }> = [
       { x: -3.2, z: -6.8, h: 3.1, sakura: true },
       { x: 3.4, z: -8.6, h: 3.3, sakura: true },
-      { x: -5.6, z: -12.2, h: 3.5, sakura: false },
+      { x: -5.6, z: -12.6, h: 3.5, sakura: false },
       { x: 4.8, z: -12.6, h: 3.4, sakura: true },
       { x: 9.2, z: -5.2, h: 3.6, sakura: false },
-      { x: -8.6, z: -5.4, h: 3.2, sakura: true },
-      { x: 2.2, z: -16.2, h: 3.8, sakura: false },
-      { x: -4.2, z: -16.8, h: 3.5, sakura: true },
-      { x: 8.6, z: -11.4, h: 3.7, sakura: false },
-      { x: -10.8, z: -11.6, h: 3.9, sakura: false },
-      { x: 6.2, z: -3.4, h: 2.8, sakura: true }
+      { x: -16.5, z: -18.0, h: 3.8, sakura: true },
+      { x: -24.0, z: -18.5, h: 3.7, sakura: true },
+      { x: -31.0, z: -26.5, h: 4.0, sakura: true },
+      { x: -26.5, z: -31.5, h: 3.8, sakura: false },
+      { x: 15.5, z: -14.0, h: 3.5, sakura: true },
+      { x: 24.5, z: -20.5, h: 3.6, sakura: false },
+      { x: 13.5, z: 12.0, h: 3.4, sakura: true },
+      { x: -8.5, z: -34.0, h: 4.1, sakura: false },
+      { x: 5.5, z: -36.0, h: 3.9, sakura: true }
     ];
 
     specs.forEach((t, idx) => {
-      const gx = t.x + (this.rand(100 + idx) - 0.5) * 0.8;
-      const gz = t.z + (this.rand(120 + idx) - 0.5) * 0.8;
+      const gx = t.x + (this.rand(100 + idx) - 0.5) * 0.9;
+      const gz = t.z + (this.rand(120 + idx) - 0.5) * 0.9;
       const groupKey = `tree-${idx}`;
 
-      const trunk = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.18, 0.28, t.h, 7),
-        this.sharedMaterials.bark
-      );
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.28, t.h, 7), this.sharedMaterials.bark);
       trunk.position.set(gx, t.h * 0.5, gz);
-      this.registerBlock(
-        trunk,
-        'wall',
-        t.sakura ? 'Sakura Tree Trunk' : 'Pine Tree Trunk',
-        groupKey,
-        'tree',
-        t.h * 0.5,
-        0.32,
-        true,
-        0x6c4932
-      );
+      this.registerBlock(trunk, 'wall', t.sakura ? 'Sakura Tree Trunk' : 'Pine Tree Trunk', groupKey, 'tree', t.h * 0.5, 0.32, true, 0x6c4932);
 
       if (t.sakura) {
-        // Full multi-blob cherry blossom crown
-        const mainCrown = new THREE.Mesh(
-          new THREE.IcosahedronGeometry(1.38, 1),
-          this.sharedMaterials.sakura
-        );
+        const mainCrown = new THREE.Mesh(new THREE.IcosahedronGeometry(1.42, 1), this.sharedMaterials.sakura);
         mainCrown.scale.set(1.25, 0.85, 1.2);
         mainCrown.position.set(gx, t.h + 0.55, gz);
         this.registerBlock(mainCrown, 'ceiling', 'Sakura Blossom Canopy', groupKey, 'tree', 1.1, 1.5, true, 0xff9ec4);
       } else {
-        // Layered cel-shaded Pine tiers
         const lowerTier = new THREE.Mesh(new THREE.ConeGeometry(1.45, 1.8, 7), this.sharedMaterials.pine);
         lowerTier.position.set(gx, t.h * 0.72, gz);
         this.registerBlock(lowerTier, 'wall', 'Pine Tree Canopy', groupKey, 'tree', 0.9, 1.45, true, 0x5fb844);
@@ -1152,9 +1485,8 @@ export class AnimeIslandWorld {
   }
 
   /**
-   * Populates the valley with 9 stylized cel-shaded anime Villagers & Straw-Hat
-   * Ronin Swordsmen who walk patrol paths, panic & flee during chaos, and split
-   * cleanly along your exact 3D Dismantle cut plane!
+   * Populates all 6 open-world regions with 14 stylized cel-shaded anime people
+   * featuring expressive calm/panicked anime faces (`animeFaceCalm` -> `animeFacePanic`)!
    */
   private buildRoamingPeople(): void {
     const robeMats = [
@@ -1164,64 +1496,73 @@ export class AnimeIslandWorld {
       this.sharedMaterials.kimonoAmber,
       this.sharedMaterials.kimonoPlum
     ];
-    const titles = [
-      'Straw-Hat Ronin',
-      'Village Samurai',
-      'Shrine Guardian',
-      'Dojo Disciple',
-      'Wandering Swordsman',
-      'Town Villager',
-      'Festival Guard',
-      'Shadow Scout',
-      'Bridge Sentinel'
-    ];
-    const spawns: Array<[number, number, number]> = [
-      [-1.0, -4.4, 1.6],
-      [1.4, -5.8, 1.9],
-      [0.2, -9.8, 2.2],
-      [3.2, -7.4, 1.7],
-      [-3.1, -8.0, 1.8],
-      [-0.4, -12.4, 1.3],
-      [4.5, -4.2, 1.6],
-      [-5.2, -6.5, 1.8],
-      [2.2, -11.8, 2.0]
+    const spawns: Array<{ x: number; y: number; z: number; rad: number; role: string; hat: 'straw' | 'sailor' }> = [
+      // Sakura Shrine Village
+      { x: -1.0, y: 0, z: -4.4, rad: 1.6, role: 'Straw-Hat Ronin', hat: 'straw' },
+      { x: 1.5, y: 0, z: -5.8, rad: 1.8, role: 'Shrine Guardian', hat: 'straw' },
+      { x: 0.2, y: 0, z: -9.8, rad: 2.2, role: 'Village Swordsman', hat: 'straw' },
+      { x: 3.4, y: 0, z: -7.4, rad: 1.6, role: 'Dojo Disciple', hat: 'straw' },
+      { x: -3.2, y: 0, z: -8.0, rad: 1.7, role: 'Tea Merchant', hat: 'straw' },
+      // Whispering Forest
+      { x: -26.0, y: 0, z: -22.0, rad: 2.6, role: 'Forest Scout', hat: 'straw' },
+      { x: -29.5, y: 0, z: -26.0, rad: 2.4, role: 'Shrine Maiden', hat: 'straw' },
+      // Harbor Dock Cove
+      { x: 32.0, y: 0, z: -17.0, rad: 2.4, role: 'Harbor Sailor', hat: 'sailor' },
+      { x: 28.5, y: 0, z: -19.5, rad: 2.2, role: 'Dock Merchant', hat: 'sailor' },
+      // Twin Dragon Peaks
+      { x: -4.2, y: 0, z: -43.5, rad: 2.5, role: 'Mountain Hermit', hat: 'straw' },
+      // Obsidian Duel Arena
+      { x: 21.0, y: 0, z: 14.8, rad: 3.0, role: 'Duelist Master', hat: 'straw' },
+      { x: 23.8, y: 0, z: 17.5, rad: 2.8, role: 'Rival Sorcerer', hat: 'straw' },
+      // Floating Sky-Ruins Sanctuary (high in the clouds!)
+      { x: -2.2, y: 15.5, z: -29.5, rad: 2.6, role: 'Celestial Monk', hat: 'straw' },
+      { x: 2.5, y: 15.5, z: -28.0, rad: 2.4, role: 'Sky Shrine Keeper', hat: 'straw' }
     ];
 
-    spawns.forEach(([sx, sz, rad], idx) => {
+    spawns.forEach((sp, idx) => {
       const groupKey = `person-${idx}`;
-      const title = titles[idx % titles.length];
       const robeMat = robeMats[idx % robeMats.length];
 
-      // Stylized cel-shaded kimono body cone/capsule
-      const bodyGeo = new THREE.CylinderGeometry(0.24, 0.38, 1.18, 7);
+      const bodyGeo = new THREE.CylinderGeometry(0.24, 0.4, 1.18, 7);
       const bodyMesh = new THREE.Mesh(bodyGeo, robeMat);
-      bodyMesh.position.set(sx, 0.59, sz);
-      const bodyBlock = this.registerBlock(bodyMesh, 'furniture', title, groupKey, 'person', 0.59, 0.42, true, 0x4164a8);
+      bodyMesh.position.set(sp.x, sp.y + 0.59, sp.z);
+      const bodyBlock = this.registerBlock(bodyMesh, 'furniture', sp.role, groupKey, 'person', 0.59, 0.42, true, 0x4164a8);
 
-      // Anime head
-      const headMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(0.22, 1), this.sharedMaterials.skin);
-      headMesh.position.set(sx, 1.38, sz);
-      const headBlock = this.registerBlock(headMesh, 'furniture', `${title} Head`, groupKey, 'person', 0.22, 0.24, true, 0xf6ccb0);
+      // SphereGeometry with clean UVs rotated so the painted anime eyes face forward (+Z)!
+      const headGeo = new THREE.SphereGeometry(0.24, 12, 10);
+      headGeo.rotateY(-Math.PI / 2);
+      const headMesh = new THREE.Mesh(headGeo, this.sharedMaterials.faceCalm);
+      headMesh.position.set(sp.x, sp.y + 1.4, sp.z);
+      const headBlock = this.registerBlock(headMesh, 'furniture', `${sp.role} Face`, groupKey, 'person', 0.24, 0.26, true, 0xf6ccb0);
 
-      // Iconic conical bamboo straw hat (`kasa`)!
-      const hatMesh = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.24, 8), this.sharedMaterials.strawHat);
-      hatMesh.position.set(sx, 1.64, sz);
-      const hatBlock = this.registerBlock(hatMesh, 'furniture', `${title} Straw Hat`, groupKey, 'person', 0.14, 0.46, true, 0xe6c36e);
+      const hatGeo =
+        sp.hat === 'sailor'
+          ? new THREE.CylinderGeometry(0.28, 0.34, 0.18, 8)
+          : new THREE.ConeGeometry(0.48, 0.24, 8);
+      const hatMesh = new THREE.Mesh(
+        hatGeo,
+        sp.hat === 'sailor' ? this.sharedMaterials.sailorCap : this.sharedMaterials.strawHat
+      );
+      hatMesh.position.set(sp.x, sp.y + 1.68, sp.z);
+      const hatBlock = this.registerBlock(hatMesh, 'furniture', `${sp.role} Hat`, groupKey, 'person', 0.14, 0.46, true, 0xe6c36e);
 
       this.roamingPeople.push({
         groupKey,
+        role: sp.role,
         bodyBlock,
         headBlock,
         hatBlock,
-        originX: sx,
-        originZ: sz,
-        patrolRadius: rad,
+        originX: sp.x,
+        originZ: sp.z,
+        groundY: sp.y,
+        patrolRadius: sp.rad,
         angle: idx * 1.1 + this.seed,
         speed: 0.55 + (idx % 3) * 0.22,
         panicTimer: 0,
         panicDir: new THREE.Vector3(1, 0, 0),
         bobPhase: idx * 0.9,
-        alive: true
+        alive: true,
+        isPanickedVisual: false
       });
     });
   }
@@ -1230,7 +1571,8 @@ export class AnimeIslandWorld {
     const boulderSpecs = [
       { x: -4.8, z: -6.2, r: 1.2, h: 0.95 },
       { x: 2.9, z: -11.4, r: 1.5, h: 1.25 },
-      { x: -6.8, z: -11.2, r: 1.4, h: 1.1 }
+      { x: -18.5, z: -26.0, r: 1.7, h: 1.35 },
+      { x: 18.0, z: -22.0, r: 1.6, h: 1.3 }
     ];
     boulderSpecs.forEach((m, i) => {
       const geo = new THREE.DodecahedronGeometry(m.r, 0);
@@ -1247,9 +1589,9 @@ export class AnimeIslandWorld {
       [2.6, 0.5, -3.8],
       [4.4, 0.52, -3.5],
       [8.0, 0.65, -8.5],
-      [-7.6, 0.72, -10.5],
-      [1.4, 0.58, -14.8],
-      [-4.6, 0.62, -15.2]
+      [-14.6, 0.72, -16.5],
+      [14.4, 0.58, -11.8],
+      [16.2, 0.62, 11.2]
     ];
     bushCoords.forEach(([bx, by, bz], idx) => {
       const r = 0.58 + this.rand(60 + idx) * 0.45;
@@ -1263,28 +1605,22 @@ export class AnimeIslandWorld {
     });
   }
 
-  private alertNearbyPeople(epicenter: THREE.Vector3, radius = 9.5): void {
+  private alertNearbyPeople(epicenter: THREE.Vector3, radius = 12.5): void {
     for (let i = 0; i < this.roamingPeople.length; i++) {
       const p = this.roamingPeople[i];
       if (!p.alive) continue;
+      if (Math.abs(p.groundY - epicenter.y) > 8) continue;
       _v1.copy(p.bodyBlock.mesh.position).sub(epicenter);
       _v1.y = 0;
       const dist = _v1.length();
       if (dist < radius) {
-        p.panicTimer = 3.2;
+        p.panicTimer = 4.2;
         if (dist > 0.05) p.panicDir.copy(_v1).normalize();
         else p.panicDir.set(Math.cos(i), 0, Math.sin(i)).normalize();
       }
     }
   }
 
-  /**
-   * REAL RECURSIVE 3D MULTI-CHOP SLICING!
-   * Intersects the user's exact 3D straight slice plane (`worldPoint`, `cutPlaneNormal`)
-   * against the hit block (and any overlapping parts of a person/tree/stack!) and splits
-   * each geometry cleanly into TWO new independently sliceable 3D halves (`chopDepth + 1`)
-   * with a dramatic anime 90ms freeze-slide pause and glowing cut cross-sections!
-   */
   public sliceAlongWorldPlane(
     hitSurface: RoomSurface,
     hitPoint: THREE.Vector3,
@@ -1295,15 +1631,14 @@ export class AnimeIslandWorld {
   ): SliceWorldOutcome {
     const hitBlock = hitSurface.mesh.userData.islandBlock as DestructibleStructureBlock | undefined;
     if (!hitBlock) {
-      return { choppedCount: 0, hitLabel: hitSurface.label, category: 'floor', newPieceCount: 0 };
+      return { choppedCount: 0, hitLabel: hitSurface.label, category: 'floor', newPieceCount: 0, explodedPositions: [] };
     }
 
-    this.alertNearbyPeople(hitPoint, 10.5);
+    this.alertNearbyPeople(hitPoint, 12.5);
 
     const planeN = cutPlaneNormal.clone().normalize();
     _worldPlane.setFromNormalAndCoplanarPoint(planeN, hitPoint);
 
-    // Gather target block + any nearby blocks crossed by the same razor blade span!
     const candidates: DestructibleStructureBlock[] = [hitBlock];
     const halfSpan = bladeWidth * 0.56;
 
@@ -1326,32 +1661,34 @@ export class AnimeIslandWorld {
     let choppedCount = 0;
     let newPieceCount = 0;
     const hitGroups = new Set<string>();
+    const explodedPositions: THREE.Vector3[] = [];
 
     for (const target of candidates) {
       if (this.clockSec < target.canSliceAgainAt) continue;
       hitGroups.add(target.structureGroup);
 
-      // Mark roaming person as sliced if any part is struck
+      if (target.isExplosive && !target.exploded) {
+        target.exploded = true;
+        explodedPositions.push(target.mesh.position.clone());
+      }
+
       if (target.category === 'person') {
         for (const p of this.roamingPeople) {
           if (p.groupKey === target.structureGroup) p.alive = false;
         }
       }
 
-      // Burst Sakura petals or green leaves when slicing trees/foliage!
       if (target.category === 'tree' || target.category === 'foliage') {
         const isSakura = target.surface.label.includes('Sakura');
         this.spawnPetalBurst(target.mesh.position, isSakura ? 26 : 16, isSakura);
       }
 
-      // Attempt true 3D plane split if block hasn't exceeded max chop depth!
       let didSplit = false;
-      if (target.chopDepth < MAX_CHOP_DEPTH && target.radius > 0.16) {
+      if (target.canMeshSlice && target.chopDepth < MAX_CHOP_DEPTH && target.radius > 0.16) {
         target.mesh.updateMatrixWorld(true);
         _invMat.copy(target.mesh.matrixWorld).invert();
         _localPlane.copy(_worldPlane).applyMatrix4(_invMat);
 
-        // If plane misses center slightly, nudge gently toward local center so glancing blade hits still cleanly split!
         const distCenter = _localPlane.distanceToPoint(_v3.set(0, 0, 0));
         if (Math.abs(distCenter) > target.radius * 0.65) {
           _localPlane.constant = -THREE.MathUtils.clamp(distCenter, -target.radius * 0.42, target.radius * 0.42);
@@ -1394,7 +1731,6 @@ export class AnimeIslandWorld {
               capMat
             );
 
-            // Brief 0.085s anime freeze-frame pause before the cleanly sliced halves slide apart!
             childBlock.isDynamic = true;
             childBlock.isShattered = true;
             childBlock.slicePauseTimer = 0.085;
@@ -1417,7 +1753,6 @@ export class AnimeIslandWorld {
         }
       }
 
-      // If already at max chop depth (tiny dice fragment) -> send it flying with huge anime kick!
       if (!didSplit) {
         target.isDynamic = true;
         target.isSleeping = false;
@@ -1436,7 +1771,6 @@ export class AnimeIslandWorld {
       }
     }
 
-    // Destabilize any upper stacked blocks above the cut (e.g. pagoda upper stories, cliff top tiers, person's hat!)
     const cutY = hitPoint.y;
     for (let i = 0; i < this.blocks.length; i++) {
       const b = this.blocks[i];
@@ -1459,22 +1793,31 @@ export class AnimeIslandWorld {
       }
     }
 
+    // Trigger secondary radial blast for any sliced explosive keg / campfire!
+    for (const expPos of explodedPositions) {
+      this.applyRadialExplosion(expPos, 7.2, 13.5);
+    }
+
     this.pruneBlocksIfNeeded();
     return {
       choppedCount,
       hitLabel: hitBlock.surface.label,
       category: hitBlock.category,
-      newPieceCount
+      newPieceCount,
+      explodedPositions
     };
   }
 
-  /**
-   * Blasts all island blocks, buildings, trees, and anime villagers within a
-   * Quake Fist or Hollow Energy shockwave radius!
-   */
-  public applyRadialExplosion(center: THREE.Vector3, radius = 6.8, force = 12.0): number {
-    this.alertNearbyPeople(center, radius + 6.5);
+  public applyRadialExplosion(
+    center: THREE.Vector3,
+    radius = 6.8,
+    force = 12.0,
+    onChainExplosion?: (pos: THREE.Vector3) => void
+  ): number {
+    this.alertNearbyPeople(center, radius + 7.5);
     let affected = 0;
+    const secondaryExplosions: THREE.Vector3[] = [];
+
     for (let i = 0; i < this.blocks.length; i++) {
       const b = this.blocks[i];
       _v1.copy(b.mesh.position).sub(center);
@@ -1484,6 +1827,11 @@ export class AnimeIslandWorld {
       const falloff = Math.max(0.28, 1 - dist / (radius + b.radius));
       if (dist < 0.01) _v1.set(0, 1, -1);
       _v1.normalize();
+
+      if (b.isExplosive && !b.exploded) {
+        b.exploded = true;
+        secondaryExplosions.push(b.mesh.position.clone());
+      }
 
       if (b.category === 'person') {
         for (const p of this.roamingPeople) {
@@ -1499,7 +1847,7 @@ export class AnimeIslandWorld {
       b.isShattered = true;
       b.slicePauseTimer = 0;
       b.velocity.addScaledVector(_v1, force * falloff);
-      b.velocity.y += (4.2 + Math.random() * 3.8) * falloff;
+      b.velocity.y += (4.4 + Math.random() * 3.8) * falloff;
       b.angularVelocity.set(
         (Math.random() - 0.5) * 5.2,
         (Math.random() - 0.5) * 5.2,
@@ -1507,13 +1855,19 @@ export class AnimeIslandWorld {
       );
       affected++;
     }
+
+    for (const pos of secondaryExplosions) {
+      onChainExplosion?.(pos);
+      this.applyRadialExplosion(pos, 6.2, 11.5);
+    }
+
     return affected;
   }
 
   public raycastSurfaces(
     origin: THREE.Vector3,
     direction: THREE.Vector3,
-    maxDistance = 54
+    maxDistance = 68
   ): { surface: RoomSurface; point: THREE.Vector3; normal: THREE.Vector3; distance: number } | null {
     if (!this.worldGroup.visible) return null;
     this.ensureSurfaceCache();
@@ -1564,7 +1918,7 @@ export class AnimeIslandWorld {
       _v2.copy(_v1).sub(_camPos);
       const dist = Math.max(0.5, _v2.length());
       _v2.divideScalar(dist);
-      const score = _camDir.dot(_v2) * 2.4 - dist * 0.04;
+      const score = _camDir.dot(_v2) * 2.4 - dist * 0.03;
       if (score > bestScore) {
         bestScore = score;
         best = s;
@@ -1587,7 +1941,15 @@ export class AnimeIslandWorld {
     if (!this.worldGroup.visible) return;
     this.skyMat.uniforms.uTime.value = elapsedTime;
 
-    // 1. Animate roaming anime villagers & straw-hat ronin!
+    // Pulse distant undiscovered Place Sky-Beacons gently
+    for (let i = 0; i < this.places.length; i++) {
+      const b = this.places[i].beaconMesh;
+      if (b) {
+        b.rotation.y += dt * 0.45;
+      }
+    }
+
+    // 1. Animate roaming anime villagers & expressive calm -> panicked faces!
     for (let i = 0; i < this.roamingPeople.length; i++) {
       const p = this.roamingPeople[i];
       if (!p.alive || p.bodyBlock.isDynamic || p.headBlock.isDynamic) {
@@ -1595,16 +1957,26 @@ export class AnimeIslandWorld {
         continue;
       }
 
+      const isPanicking = p.panicTimer > 0;
+      if (isPanicking !== p.isPanickedVisual) {
+        p.isPanickedVisual = isPanicking;
+        p.headBlock.mesh.material = isPanicking
+          ? this.sharedMaterials.facePanic
+          : this.sharedMaterials.faceCalm;
+        p.headBlock.primaryMat = p.headBlock.mesh.material as THREE.Material;
+      }
+
       let nx = p.bodyBlock.mesh.position.x;
       let nz = p.bodyBlock.mesh.position.z;
 
-      if (p.panicTimer > 0) {
+      if (isPanicking) {
         p.panicTimer = Math.max(0, p.panicTimer - dt);
-        const runSpeed = 3.4;
+        const runSpeed = 3.6;
         nx += p.panicDir.x * runSpeed * dt;
         nz += p.panicDir.z * runSpeed * dt;
-        // Keep villagers inside island valley radius
-        if (Math.hypot(nx, nz + 8) > 15.5) {
+        if (p.groundY > 10) {
+          if (Math.hypot(nx, nz + 30) > 8.5) p.panicDir.negate();
+        } else if (Math.hypot(nx, nz + 12) > 54) {
           p.panicDir.negate();
         }
         const yaw = Math.atan2(p.panicDir.x, p.panicDir.z);
@@ -1625,23 +1997,22 @@ export class AnimeIslandWorld {
         p.hatBlock.mesh.rotation.y = yaw;
       }
 
-      const bobFreq = p.panicTimer > 0 ? 18 : 7.5;
-      const bobAmp = p.panicTimer > 0 ? 0.11 : 0.045;
+      const bobFreq = isPanicking ? 18 : 7.5;
+      const bobAmp = isPanicking ? 0.12 : 0.045;
       const bob = Math.abs(Math.sin(elapsedTime * bobFreq + p.bobPhase)) * bobAmp;
 
-      p.bodyBlock.mesh.position.set(nx, 0.59 + bob, nz);
-      p.headBlock.mesh.position.set(nx, 1.38 + bob * 1.15, nz);
-      p.hatBlock.mesh.position.set(nx, 1.64 + bob * 1.25, nz);
+      p.bodyBlock.mesh.position.set(nx, p.groundY + 0.59 + bob, nz);
+      p.headBlock.mesh.position.set(nx, p.groundY + 1.4 + bob * 1.15, nz);
+      p.hatBlock.mesh.position.set(nx, p.groundY + 1.68 + bob * 1.25, nz);
     }
 
-    // 2. Step dynamic sliced blocks (with anime freeze-frame slide, cooling cut caps & auto-sleep!)
+    // 2. Step dynamic sliced blocks (anime freeze-slide + cooling cut caps + auto-sleep)
     const hotCol = new THREE.Color(0xffd8e4);
     const coolCol = new THREE.Color(0x232938);
 
     for (let i = 0; i < this.blocks.length; i++) {
       const b = this.blocks[i];
 
-      // Cool freshly sliced cut-face cross-section from glowing white-pink -> dark cel charcoal!
       if (b.cutCapMat && b.cutGlowAge < 0.65) {
         b.cutGlowAge += dt;
         const coolT = Math.min(1, b.cutGlowAge / 0.5);
@@ -1655,7 +2026,6 @@ export class AnimeIslandWorld {
       }
       if (!b.isDynamic || b.isSleeping) continue;
 
-      // Dramatic anime freeze-pause before sliced halves glide apart!
       if (b.slicePauseTimer > 0) {
         b.slicePauseTimer -= dt;
         if (b.slicePauseTimer <= 0) {
@@ -1684,7 +2054,8 @@ export class AnimeIslandWorld {
       b.mesh.rotation.z += b.angularVelocity.z * dt;
 
       if (!blackHolePos) {
-        const floorStop = Math.max(0.1, b.halfHeight * 0.72);
+        const groundY = this.getGroundHeightAt(b.mesh.position.x, b.mesh.position.z, b.mesh.position.y);
+        const floorStop = groundY + Math.max(0.1, b.halfHeight * 0.72);
         if (b.mesh.position.y < floorStop) {
           b.mesh.position.y = floorStop;
           b.velocity.y = Math.abs(b.velocity.y) * 0.26;
@@ -1700,7 +2071,7 @@ export class AnimeIslandWorld {
       }
     }
 
-    // 3. Step GPU-instanced Sakura blossoms / leaves
+    // 3. Step GPU-instanced Sakura blossoms & leaves
     let petalsDirty = false;
     for (let i = 0; i < MAX_PETALS; i++) {
       const p = this.petalSlots[i];

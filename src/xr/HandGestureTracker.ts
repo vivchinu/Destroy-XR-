@@ -96,6 +96,8 @@ export class HandGestureTracker {
   private jointInstances: THREE.InstancedMesh;
   private rigs: Record<'left' | 'right', InstancedHandRig>;
   private activeGamepads: Record<'left' | 'right', Gamepad | null> = { left: null, right: null };
+  public readonly leftStick = { x: 0, y: 0 };
+  public readonly rightStick = { x: 0, y: 0 };
 
   private prevPalmPos: Record<'left' | 'right', THREE.Vector3> = {
     left: new THREE.Vector3(),
@@ -250,6 +252,10 @@ export class HandGestureTracker {
     this.frameState.right.tracked = false;
     this.activeGamepads.left = null;
     this.activeGamepads.right = null;
+    this.leftStick.x = 0;
+    this.leftStick.y = 0;
+    this.rightStick.x = 0;
+    this.rightStick.y = 0;
 
     camera.getWorldPosition(_headPos);
     _headFwd.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
@@ -267,6 +273,17 @@ export class HandGestureTracker {
 
       if (source.gamepad) {
         this.activeGamepads[side] = source.gamepad;
+        const ax = source.gamepad.axes;
+        const sx = ax.length >= 4 ? ax[2] : ax[0] ?? 0;
+        const sy = ax.length >= 4 ? ax[3] : ax[1] ?? 0;
+        const dead = (v: number) => (Math.abs(v) > 0.16 ? v : 0);
+        if (side === 'left') {
+          this.leftStick.x = dead(sx);
+          this.leftStick.y = dead(sy);
+        } else {
+          this.rightStick.x = dead(sx);
+          this.rightStick.y = dead(sy);
+        }
       }
 
       // Preferred path: Meta Quest 3 25-Joint Hand Tracking

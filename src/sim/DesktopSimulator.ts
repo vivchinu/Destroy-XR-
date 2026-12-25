@@ -436,7 +436,22 @@ export class DesktopSimulator {
     return pos.addScaledVector(dir, distance);
   }
 
-  public update(dt: number, elapsedTime: number, isCosmicFinale: boolean): void {
+  public teleportTo(worldPos: THREE.Vector3, lookDir?: THREE.Vector3): void {
+    this.camera.position.set(worldPos.x, worldPos.y + 1.75, worldPos.z);
+    if (lookDir && lookDir.lengthSq() > 0.001) {
+      const n = lookDir.clone().normalize();
+      this.yaw = Math.atan2(-n.x, -n.z);
+      this.pitch = Math.max(-0.6, Math.min(0.6, Math.asin(THREE.MathUtils.clamp(n.y, -0.8, 0.8))));
+    }
+    this.addImpactImpulse(0.45);
+  }
+
+  public update(
+    dt: number,
+    elapsedTime: number,
+    isCosmicFinale: boolean,
+    getGroundY?: (x: number, z: number, currentFootY: number) => number
+  ): void {
     if (!this.enabled) return;
 
     const turnSpeed = 1.65;
@@ -464,20 +479,37 @@ export class DesktopSimulator {
 
     if (_move.lengthSq() > 0) {
       _move.normalize().applyAxisAngle(_upAxis, this.yaw);
-      const speed = this.isOpenIsland ? 5.2 : 2.2;
+      const isDashing = this.keys.has('shift');
+      const speed = this.isOpenIsland ? (isDashing ? 16.5 : 7.8) : 2.2;
       this.camera.position.addScaledVector(_move, speed * dt);
       if (!isCosmicFinale) {
-        const limit = this.isOpenIsland ? 14.0 : 2.0;
-        this.camera.position.x = Math.max(-limit, Math.min(limit, this.camera.position.x));
-        this.camera.position.z = Math.max(-limit, Math.min(limit, this.camera.position.z));
+        if (this.isOpenIsland) {
+          // Keep player comfortably inside the 60m open-world island archipelago
+          const rx = this.camera.position.x;
+          const rz = this.camera.position.z + 12;
+          const r = Math.hypot(rx, rz);
+          if (r > 58) {
+            this.camera.position.x = (rx / r) * 58;
+            this.camera.position.z = (rz / r) * 58 - 12;
+          }
+        } else {
+          this.camera.position.x = Math.max(-2.0, Math.min(2.0, this.camera.position.x));
+          this.camera.position.z = Math.max(-2.0, Math.min(2.0, this.camera.position.z));
+        }
       }
     }
 
-    const baseHeight = this.isOpenIsland ? 1.75 : 1.56;
+    const eyeOffset = this.isOpenIsland ? 1.75 : 1.56;
+    const groundY =
+      this.isOpenIsland && getGroundY
+        ? getGroundY(this.camera.position.x, this.camera.position.z, this.camera.position.y - eyeOffset)
+        : 0;
+    const baseHeight = groundY + eyeOffset;
+
     if (isCosmicFinale) {
       this.camera.position.y = baseHeight + Math.sin(elapsedTime * 0.55) * 0.14;
     } else {
-      this.camera.position.y = THREE.MathUtils.lerp(this.camera.position.y, baseHeight, 0.1);
+      this.camera.position.y = THREE.MathUtils.lerp(this.camera.position.y, baseHeight, 0.16);
     }
 
     this.shootRecoil = Math.max(0, this.shootRecoil - dt * 1.6);

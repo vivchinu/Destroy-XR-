@@ -1,4 +1,5 @@
 import type { OnboardingProgress, PowerMode, WorldArena, XRCapabilities } from '../types/xr';
+import type { OpenWorldPlace } from '../world/AnimeIslandWorld';
 
 export interface OnboardingUICallbacks {
   onEnterXR: (options: { enableVoice: boolean; enableCamera: boolean }) => void;
@@ -10,12 +11,16 @@ export interface OnboardingUICallbacks {
   onSemanticCommand: (cmd: 'crack-window' | 'destroy-wall' | 'destroy-ceiling' | 'restore-room' | 'rescan-room') => void;
   onToggleVoice: () => void;
   onToggleMute: () => void;
+  onOpenPortalToPlace: (placeId: string) => void;
+  onWarpToPlace: (placeId: string) => void;
+  onImportGLBFile: (file: File) => void;
 }
 
 /**
  * Manages the Launch Studio, reel-inspired high-contrast HUD
- * (`HAND CONTROL: ON`, `NEW ISLAND`, `ARENA: ANIME ISLAND` <-> `MY ROOM (AR)`),
- * live bottom `CHARGE` bar, single-line Smart Cue, and 4-step Onboarding Dialog.
+ * (`HAND CONTROL: ON`, `PLACES 1/6`, `NEW ISLAND`, `ARENA: ANIME ISLAND` <-> `MY ROOM (AR)`),
+ * live bottom `CHARGE` bar, single-line Smart Cue, Open-World Places & Sketchfab
+ * GLB Importer popover, and 4-step Onboarding Dialog.
  */
 export class OnboardingUI {
   private launchScreen = document.getElementById('launch-screen') as HTMLElement;
@@ -36,6 +41,14 @@ export class OnboardingUI {
   private btnArenaSwitch = document.getElementById('btn-arena-switch') as HTMLButtonElement;
   private arenaLabel = document.getElementById('arena-label') as HTMLElement;
   private btnHandToggle = document.getElementById('btn-hand-toggle') as HTMLButtonElement;
+  private btnPlacesPopover = document.getElementById('btn-places-popover') as HTMLButtonElement;
+  private placesBadgeLabel = document.getElementById('places-badge-label') as HTMLElement;
+  private placesPopover = document.getElementById('places-popover') as HTMLElement;
+  private placesList = document.getElementById('places-list') as HTMLElement;
+  private portalLinkStatus = document.getElementById('portal-link-status') as HTMLElement;
+  private glbPackStatus = document.getElementById('glb-pack-status') as HTMLElement;
+  private btnImportGlb = document.getElementById('btn-import-glb') as HTMLButtonElement;
+  private inputGlbFile = document.getElementById('input-glb-file') as HTMLInputElement;
   private btnNewIsland = document.getElementById('btn-new-island') as HTMLButtonElement;
   private btnScanRoom = document.getElementById('btn-scan-room') as HTMLButtonElement;
   private btnVoiceToggle = document.getElementById('btn-voice-toggle') as HTMLButtonElement;
@@ -158,6 +171,19 @@ export class OnboardingUI {
       this.callbacks.onSemanticCommand('destroy-ceiling');
     });
 
+    this.btnImportGlb.addEventListener('click', () => {
+      this.inputGlbFile.click();
+    });
+
+    this.inputGlbFile.addEventListener('change', () => {
+      const file = this.inputGlbFile.files?.[0];
+      if (file) {
+        this.callbacks.onImportGLBFile(file);
+        this.hidePlacesPopover();
+      }
+      this.inputGlbFile.value = '';
+    });
+
     this.btnObPrev.addEventListener('click', () => {
       if (this.currentStep > 0) this.renderStep(this.currentStep - 1);
     });
@@ -168,6 +194,80 @@ export class OnboardingUI {
         this.dialog.close('completed');
       }
     });
+  }
+
+  public hidePlacesPopover(): void {
+    try {
+      (this.placesPopover as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
+    } catch {
+      // noop
+    }
+  }
+
+  public setGLBPackStatus(loadedCount: number): void {
+    this.glbPackStatus.textContent = `${loadedCount} Free CC0 Stylized .GLB Models Active (Quaternius CC0)`;
+  }
+
+  public setPortalLinkStatus(statusText: string): void {
+    this.portalLinkStatus.textContent = `PORTAL LINK · ${statusText.toUpperCase()}`;
+  }
+
+  public renderPlaces(places: OpenWorldPlace[]): void {
+    const discoveredCount = places.filter((p) => p.discovered).length;
+    this.placesBadgeLabel.textContent = `PLACES ${discoveredCount}/${places.length}`;
+
+    this.placesList.innerHTML = '';
+    for (const p of places) {
+      const card = document.createElement('div');
+      card.className = 'place-card';
+      card.dataset.discovered = String(p.discovered);
+
+      const meta = document.createElement('div');
+      meta.className = 'place-meta';
+
+      const titleRow = document.createElement('div');
+      titleRow.className = 'place-title-row';
+
+      const nameEl = document.createElement('span');
+      nameEl.textContent = p.name;
+      const badgeEl = document.createElement('span');
+      badgeEl.className = 'place-badge';
+      badgeEl.textContent = p.discovered ? 'FOUND' : 'EXPLORE';
+      titleRow.append(nameEl, badgeEl);
+
+      const subEl = document.createElement('div');
+      subEl.className = 'place-sub';
+      subEl.textContent = p.subtitle;
+
+      meta.append(titleRow, subEl);
+
+      const actions = document.createElement('div');
+      actions.className = 'place-actions';
+
+      const btnPortal = document.createElement('button');
+      btnPortal.type = 'button';
+      btnPortal.className = 'place-btn';
+      btnPortal.textContent = 'Open Portal';
+      btnPortal.dataset.placePortal = p.id;
+      btnPortal.addEventListener('click', () => {
+        this.callbacks.onOpenPortalToPlace(p.id);
+        this.hidePlacesPopover();
+      });
+
+      const btnWarp = document.createElement('button');
+      btnWarp.type = 'button';
+      btnWarp.className = 'place-btn place-btn-warp';
+      btnWarp.textContent = 'Warp';
+      btnWarp.dataset.placeWarp = p.id;
+      btnWarp.addEventListener('click', () => {
+        this.callbacks.onWarpToPlace(p.id);
+        this.hidePlacesPopover();
+      });
+
+      actions.append(btnPortal, btnWarp);
+      card.append(meta, actions);
+      this.placesList.append(card);
+    }
   }
 
   private renderStep(stepIndex: number): void {
@@ -196,7 +296,7 @@ export class OnboardingUI {
 
     this.capAnchors.textContent = caps.supportsImmersiveAR
       ? 'Anime VR · Spatial AR'
-      : 'Anime Island · Room Sim';
+      : 'Anime Open World · Room Sim';
     this.capAnchors.dataset.state = caps.supportsImmersiveAR ? 'ready' : 'fallback';
 
     this.capVoice.textContent = caps.hasSpeechRecognition ? '25-Joint + Voice' : '25-Joint Hands';
@@ -215,8 +315,9 @@ export class OnboardingUI {
 
   public setArenaUI(arena: WorldArena): void {
     const isIsland = arena === 'anime-island';
-    this.arenaLabel.textContent = isIsland ? 'ARENA: ANIME ISLAND' : 'ARENA: MY ROOM (AR)';
+    this.arenaLabel.textContent = isIsland ? 'ARENA: OPEN WORLD' : 'ARENA: MY ROOM (AR)';
     this.btnNewIsland.textContent = isIsland ? 'NEW ISLAND' : 'RESTORE ROOM';
+    this.btnPlacesPopover.hidden = !isIsland;
     this.btnScanRoom.hidden = isIsland;
     this.roomQuickDivider.hidden = isIsland;
     this.roomQuickGroup.hidden = isIsland;

@@ -18,6 +18,8 @@ export class AnimeTextureAtlas {
   public readonly pineLeaves: THREE.CanvasTexture;
   public readonly kimono: THREE.CanvasTexture;
   public readonly water: THREE.CanvasTexture;
+  public readonly animeFaceCalm: THREE.CanvasTexture;
+  public readonly animeFacePanic: THREE.CanvasTexture;
 
   constructor() {
     this.toonGradient = this.createToonGradient();
@@ -31,6 +33,8 @@ export class AnimeTextureAtlas {
     this.pineLeaves = this.createFoliageTexture('#6dc244', '#b8eb52', '#3d7d2e');
     this.kimono = this.createKimonoTexture();
     this.water = this.createWaterTexture();
+    this.animeFaceCalm = this.createAnimeFaceTexture(false);
+    this.animeFacePanic = this.createAnimeFaceTexture(true);
   }
 
   private createToonGradient(): THREE.DataTexture {
@@ -424,5 +428,130 @@ export class AnimeTextureAtlas {
     }
 
     return this.finalize(canvas, 4, 4);
+  }
+
+  private createAnimeFaceTexture(panicked: boolean): THREE.CanvasTexture {
+    const { canvas, ctx } = this.makeCanvas(256);
+    // Warm cel-shaded anime skin base (wraps cleanly around sphere/head)
+    ctx.fillStyle = '#f8cfb3';
+    ctx.fillRect(0, 0, 256, 256);
+
+    // Stylized dark hair cap across back & crown of head
+    ctx.fillStyle = '#1d2233';
+    ctx.fillRect(0, 0, 256, 78);
+    // Spiky anime bangs hanging over forehead on front face (u ~ 0.5 -> x ~ 128)
+    ctx.beginPath();
+    ctx.moveTo(64, 72);
+    ctx.lineTo(86, 108);
+    ctx.lineTo(106, 76);
+    ctx.lineTo(128, 112);
+    ctx.lineTo(150, 76);
+    ctx.lineTo(170, 106);
+    ctx.lineTo(192, 72);
+    ctx.closePath();
+    ctx.fill();
+
+    // Soft anime cheek blush
+    ctx.fillStyle = 'rgba(244, 134, 134, 0.36)';
+    ctx.beginPath();
+    ctx.ellipse(94, 152, 13, 6, 0, 0, Math.PI * 2);
+    ctx.ellipse(162, 152, 13, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (panicked) {
+      // Wide comedic O_O shocked anime eyes!
+      [104, 152].forEach((ex) => {
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#121520';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(ex, 132, 15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#121520';
+        ctx.beginPath();
+        ctx.arc(ex, 133, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // Raised frantic eyebrows
+      ctx.strokeStyle = '#141824';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(88, 109);
+      ctx.lineTo(116, 114);
+      ctx.moveTo(168, 109);
+      ctx.lineTo(140, 114);
+      ctx.stroke();
+
+      // Open shouting anime mouth
+      ctx.fillStyle = '#a82b3a';
+      ctx.strokeStyle = '#121520';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.ellipse(128, 168, 13, 15, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Iconic blue anime sweat drop!
+      ctx.fillStyle = '#6ad8ff';
+      ctx.strokeStyle = '#121520';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(182, 114);
+      ctx.quadraticCurveTo(192, 134, 182, 138);
+      ctx.quadraticCurveTo(172, 134, 182, 114);
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      // Crisp determined cel-shaded anime eyes with bright white highlights
+      [104, 152].forEach((ex) => {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.ellipse(ex, 134, 13, 11, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#1d2744';
+        ctx.beginPath();
+        ctx.ellipse(ex, 134, 8, 10, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Anime specular eye glint
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(ex - 3, 130, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Bold upper eyelid ink lash
+        ctx.strokeStyle = '#11141d';
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.arc(ex, 135, 13, Math.PI * 1.12, Math.PI * 1.88);
+        ctx.stroke();
+      });
+
+      // Confident anime eyebrows
+      ctx.strokeStyle = '#161b29';
+      ctx.lineWidth = 3.6;
+      ctx.beginPath();
+      ctx.moveTo(90, 117);
+      ctx.lineTo(116, 121);
+      ctx.moveTo(166, 117);
+      ctx.lineTo(140, 121);
+      ctx.stroke();
+
+      // Subtle anime smile
+      ctx.strokeStyle = '#2a1a1a';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(128, 156, 12, 0.2 * Math.PI, 0.8 * Math.PI);
+      ctx.stroke();
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
   }
 }

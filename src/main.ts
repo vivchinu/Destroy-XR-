@@ -26,6 +26,7 @@ const _jitter = new THREE.Vector3();
 class DestroyXRApp {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
+  private playerRig = new THREE.Group();
   private camera: THREE.PerspectiveCamera;
   private clock = new THREE.Clock();
 
@@ -50,6 +51,7 @@ class DestroyXRApp {
   private handControlEnabled = true;
   private desktopGrabHolding = false;
   private lastAimUpdate = 0;
+  private lastDiscoveryCheck = 0;
   private lastAnchorCount = -1;
   private xrCageTimeout: number | null = null;
   private currentMode: PowerMode = 'wind-slash';
@@ -57,6 +59,7 @@ class DestroyXRApp {
   // Quest 3 Closed-Fist Quake Charge tracking (in Anime Island VR & AR!)
   private xrFistChargeTime = 0;
   private xrFistChargingSide: 'left' | 'right' | null = null;
+  private xrSnapTurnLatch = false;
 
   private sunLight!: THREE.DirectionalLight;
 
@@ -93,18 +96,22 @@ class DestroyXRApp {
       68,
       window.innerWidth / window.innerHeight,
       0.05,
-      120
+      240
     );
-    this.scene.add(this.camera);
+    this.playerRig.name = 'DestroyXR_PlayerRig';
+    this.playerRig.add(this.camera);
+    this.scene.add(this.playerRig);
 
     this.setupLighting();
 
-    // Instantiate core XR + dual-arena subsystems
+    // Instantiate core XR + dual-arena open-world subsystems
     this.sound = new SoundEngine();
     this.xrManager = new XRSessionManager();
     this.anchors = new SpatialAnchorManager(this.scene);
     this.room = new RoomUnderstanding(this.scene);
-    this.island = new AnimeIslandWorld(this.scene);
+    this.island = new AnimeIslandWorld(this.scene, (count) => {
+      this.ui.setGLBPackStatus(count);
+    });
     this.hands = new HandGestureTracker(this.scene);
     this.destruction = new DestructionSystem(this.scene, this.room, this.anchors, this.sound);
     this.portals = new PortalSystem(this.scene, this.anchors, this.sound);
@@ -114,7 +121,7 @@ class DestroyXRApp {
     this.voice = new VoiceCommandEngine();
     this.spatialUI = new SpatialDiegeticUI(this.scene);
 
-    // Default to the vibrant Cel-Shaded Anime Island!
+    // Default to the vibrant Cel-Shaded Open-World Anime Archipelago!
     this.applyArenaVisibility('anime-island');
 
     // Pre-compile all custom GLSL shaders on boot -> ZERO first-hit stutter!
@@ -152,7 +159,7 @@ class DestroyXRApp {
     });
     this.simulator.setEnabled(false);
 
-    // Reel-Inspired Minimalist Anime HUD
+    // Reel-Inspired Minimalist Anime HUD + Open-World Places & Sketchfab GLB Drawer
     this.ui = new OnboardingUI({
       onEnterXR: (opts) => void this.launchWebXR(opts),
       onEnterSandbox: (opts) => void this.launchExperience(opts),
@@ -172,8 +179,14 @@ class DestroyXRApp {
         const nextMuted = !this.sound.isMuted();
         this.sound.setMuted(nextMuted);
         this.ui.setMuteState(nextMuted);
-      }
+      },
+      onOpenPortalToPlace: (placeId) => this.openPortalToPlace(placeId),
+      onWarpToPlace: (placeId) => this.warpToPlace(placeId),
+      onImportGLBFile: (file) => void this.importCustomGLBFile(file)
     });
+
+    this.ui.renderPlaces(this.island.getPlaces());
+    this.ui.setPortalLinkStatus(this.portals.getStatusLabel());
 
     window.addEventListener('resize', this.handleResize);
     void this.initializeCapabilities();
@@ -240,6 +253,7 @@ class DestroyXRApp {
     this.destruction.clearAll();
     this.destruction.setBreachesVisible(true);
     this.portals.clearAll();
+    this.ui.setPortalLinkStatus(this.portals.getStatusLabel());
     this.windSlash.clearAll();
     this.animeVFX.clearAll();
     this.hands.resetBlackHoleLock();
@@ -250,9 +264,11 @@ class DestroyXRApp {
 
     if (!isRoom) {
       const seed = this.island.regenerateIsland();
-      this.applyArenaVisibility('anime-island', false);
+      this.playerRig.position.set(0, 0, 0);
+      this.applyArenaVisibility('anime-island', true);
+      this.ui.renderPlaces(this.island.getPlaces());
       this.sound.playScanPulse();
-      this.notify(`Generated New Anime Island #${seed} — cliffs, dojo & valley refreshed!`);
+      this.notify(`Generated Open World #${seed} — 6 discoverable places & 14 GLB models refreshed!`);
     } else {
       this.room.restoreRoom();
       this.applyArenaVisibility('room-ar', false);
@@ -447,14 +463,19 @@ class DestroyXRApp {
     this.destruction.spawnExplosionRubble(impactPos, Math.round(24 + power * 18), 0xff4e2a);
 
     if (this.arena === 'anime-island') {
-      // Leave a clean pitch-black charred blast spot on the ground below the impact (ZERO mesh!)
-      const groundPos = new THREE.Vector3(impactPos.x, 0.024, impactPos.z);
-      this.destruction.spawnBlackSurfaceSpot(groundPos, new THREE.Vector3(0, 1, 0), 1.05 + power * 0.65);
+      const groundY = this.island.getGroundHeightAt(impactPos.x, impactPos.z, impactPos.y);
+      const groundPos = new THREE.Vector3(impactPos.x, groundY + 0.024, impactPos.z);
+      this.destruction.spawnBlackSurfaceSpot(groundPos, new THREE.Vector3(0, 1, 0), 1.15 + power * 0.68);
 
-      const blasted = this.island.applyRadialExplosion(impactPos, 6.2 + power * 4.5, 10.5 + power * 5.5);
+      const blasted = this.island.applyRadialExplosion(
+        impactPos,
+        6.8 + power * 4.5,
+        11.2 + power * 5.5,
+        (expPos) => this.triggerChainExplosion(expPos)
+      );
       this.markProgress(
         'surfaceDamaged',
-        blasted > 0 ? `Quake Fist blasted ${blasted} village & mountain pieces!` : 'Quake Fist shockwave scorched the valley!'
+        blasted > 0 ? `Quake Fist shattered ${blasted} pieces — Black Flash air-crack!` : 'Quake Fist air-shatter scorched the ground!'
       );
     } else if (hit) {
       this.destruction.damageSurface(hit.surface, hit.point, hit.normal, 1.35);
@@ -462,6 +483,15 @@ class DestroyXRApp {
     } else {
       this.markProgress('surfaceDamaged', 'Quake Fist air-shatter shockwave!');
     }
+  }
+
+  private triggerChainExplosion(pos: THREE.Vector3): void {
+    this.animeVFX.spawnCartoonFireball(pos, 1.25);
+    this.destruction.spawnExplosionRubble(pos, 24, 0xff5a22);
+    const groundY = this.island.getGroundHeightAt(pos.x, pos.z, pos.y);
+    this.destruction.spawnBlackSurfaceSpot(new THREE.Vector3(pos.x, groundY + 0.024, pos.z), new THREE.Vector3(0, 1, 0), 1.3);
+    this.sound.playQuakeBoom(pos);
+    this.notify('Chain Reaction! Explosive barrel / bonfire detonated!');
   }
 
   private handleDesktopPrimaryAction(origin: THREE.Vector3, dir: THREE.Vector3, mode: PowerMode): void {
@@ -498,17 +528,98 @@ class DestroyXRApp {
 
   private openPortalAlongRay(origin: THREE.Vector3, dir: THREE.Vector3): void {
     if (this.blackHole.stage !== 'idle') return;
-    const hit = this.raycastActiveWorld(origin, dir, 36);
+    const hit = this.raycastActiveWorld(origin, dir, 58);
     if (hit) {
-      const radius = this.arena === 'anime-island' ? 1.45 : 0.72;
-      this.portals.spawnPortal(hit.point, hit.normal, radius, true);
+      const radius = this.arena === 'anime-island' ? 1.38 : 0.72;
+      // If clicking flat ground on open world, stand portal upright facing the viewer so you can walk straight through it!
+      const portalNormal =
+        this.arena === 'anime-island' && Math.abs(hit.normal.y) > 0.72
+          ? dir.clone().setY(0).negate().normalize()
+          : hit.normal;
+      this.portals.spawnPortal(hit.point, portalNormal, radius, true);
+      this.ui.setPortalLinkStatus(this.portals.getStatusLabel());
       this.simulator.addImpactImpulse(0.32);
-      this.markProgress('portalOpened', `Spatial Portal anchored on ${hit.surface.label}.`);
+      this.markProgress(
+        'portalOpened',
+        this.portals.isLinked()
+          ? 'Portals A ↔ B Linked! Walk through to warp, or shoot/slice through to redirect!'
+          : `Portal A anchored on ${hit.surface.label} — click anywhere to place Portal B!`
+      );
     } else {
-      const pos = origin.clone().addScaledVector(dir.clone().normalize(), 3.2);
+      const pos = origin.clone().addScaledVector(dir.clone().normalize(), 4.2);
       const normal = dir.clone().normalize().negate();
-      this.portals.spawnPortal(pos, normal, 0.9, true);
-      this.markProgress('portalOpened', 'Spatial Portal anchored in mid-air.');
+      this.portals.spawnPortal(pos, normal, 1.25, true);
+      this.ui.setPortalLinkStatus(this.portals.getStatusLabel());
+      this.markProgress(
+        'portalOpened',
+        this.portals.isLinked()
+          ? 'Portals A ↔ B Linked in mid-air — shoot, slice, or walk through!'
+          : 'Portal A opened in mid-air — place Portal B to link!'
+      );
+    }
+  }
+
+  private openPortalToPlace(placeId: string): void {
+    const place = this.island.getPlaces().find((p) => p.id === placeId);
+    if (!place) return;
+    this.sound.unlock();
+    const activeCam = this.renderer.xr.isPresenting ? this.renderer.xr.getCamera() : this.camera;
+    activeCam.getWorldPosition(_camPos);
+    _camDir.set(0, 0, -1).applyQuaternion(activeCam.quaternion).setY(0).normalize();
+    if (_camDir.lengthSq() < 0.01) _camDir.set(0, 0, -1);
+
+    const entryPos = _camPos.clone().addScaledVector(_camDir, 4.4);
+    entryPos.y = this.island.getGroundHeightAt(entryPos.x, entryPos.z, _camPos.y - 1.6) + 1.45;
+    const entryNormal = _camDir.clone().negate();
+
+    const destPos = place.portalDest.clone();
+    destPos.y = place.elevationY + 1.45;
+
+    this.portals.spawnFastTravelPair(entryPos, entryNormal, destPos, place.portalNormal, place.name);
+    this.ui.setPortalLinkStatus(this.portals.getStatusLabel());
+    this.markProgress('portalOpened', `Portal Rift opened to ${place.name} — walk straight through to warp!`);
+  }
+
+  private warpToPlace(placeId: string): void {
+    const place = this.island.markPlaceDiscovered(placeId);
+    if (!place) return;
+    this.sound.unlock();
+    this.openPortalToPlace(placeId);
+    // Land 2.8m cleanly in front of Portal B along its exit direction so the player is clear of the portal trigger!
+    const dest = place.portalDest.clone().addScaledVector(place.portalNormal, 2.8);
+    dest.y = place.elevationY;
+    this.teleportPlayer(dest, place.portalNormal);
+    this.ui.renderPlaces(this.island.getPlaces());
+    this.notify(`Portal Warped to ${place.name}! (${this.island.getDiscoveredCount()}/${this.island.getPlaces().length} Places)`);
+  }
+
+  private teleportPlayer(worldFootPos: THREE.Vector3, exitForwardDir?: THREE.Vector3): void {
+    if (this.renderer.xr.isPresenting) {
+      this.playerRig.position.set(worldFootPos.x, worldFootPos.y, worldFootPos.z);
+    } else {
+      this.simulator.teleportTo(worldFootPos, exitForwardDir);
+    }
+    this.animeVFX.triggerImpactFrame(0.0, 0x45f0ff);
+    this.sound.playPortalOpen(worldFootPos);
+  }
+
+  private async importCustomGLBFile(file: File): Promise<void> {
+    this.sound.unlock();
+    this.notify(`Loading Sketchfab / local model "${file.name}"…`);
+    const activeCam = this.renderer.xr.isPresenting ? this.renderer.xr.getCamera() : this.camera;
+    activeCam.getWorldPosition(_camPos);
+    _camDir.set(0, 0, -1).applyQuaternion(activeCam.quaternion).setY(0).normalize();
+    if (_camDir.lengthSq() < 0.01) _camDir.set(0, 0, -1);
+
+    const spawnPos = _camPos.clone().addScaledVector(_camDir, 5.2);
+    spawnPos.y = this.island.getGroundHeightAt(spawnPos.x, spawnPos.z, _camPos.y - 1.6);
+    const yaw = Math.atan2(-_camDir.x, -_camDir.z);
+
+    const spawned = await this.island.spawnCustomGLBFile(file, spawnPos, yaw);
+    if (spawned) {
+      this.notify(`Spawned "${spawned.name}" (${spawned.parts} cel-shaded sliceable parts) right ahead!`);
+    } else {
+      this.notify(`Could not parse "${file.name}" — please choose a valid .glb or .gltf model.`);
     }
   }
 
@@ -817,9 +928,13 @@ class DestroyXRApp {
       }
     });
 
-    // 3. Desktop simulator look, walk, anime Sorcerer arms & 3D surface reticle
+    // 3. Open-world Locomotion (Desktop WASD + Shift Dash, or Quest 3 VR Thumbsticks!)
+    const isIslandOpen = this.arena === 'anime-island';
+
     if (!isXR && this.isInActiveExperience) {
-      this.simulator.update(dt, elapsed, this.blackHole.stage === 'finale');
+      this.simulator.update(dt, elapsed, this.blackHole.stage === 'finale', (x, z, footY) =>
+        this.island.getGroundHeightAt(x, z, footY)
+      );
       if (this.desktopGrabHolding) {
         this.destruction.moveGrab(this.simulator.getAimPoint(1.15), 'right');
       }
@@ -832,8 +947,7 @@ class DestroyXRApp {
         } else {
           this.camera.getWorldPosition(_camPos);
           _camDir.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
-          const hit = this.raycastActiveWorld(_camPos, _camDir, 48);
-          // Hide geometric surface ring reticle on Anime Island for a clean, ring-free view!
+          const hit = this.raycastActiveWorld(_camPos, _camDir, 62);
           this.room.updateSurfaceReticle(
             this.arena === 'room-ar' ? hit : null,
             this.currentMode,
@@ -843,22 +957,60 @@ class DestroyXRApp {
             this.ui.setTargetReadout(
               `${hit.surface.semanticType.toUpperCase()} · ${hit.surface.label}`
             );
-          } else if (this.arena === 'anime-island' && _camDir.y > 0.14) {
+          } else if (isIslandOpen && _camDir.y > 0.14) {
             this.ui.setTargetReadout('SKY · SHATTERABLE HEAVENS');
           } else {
-            this.ui.setTargetReadout(this.arena === 'anime-island' ? 'ANIME VALLEY' : 'OPEN SPACE');
+            this.ui.setTargetReadout(isIslandOpen ? 'OPEN WORLD · ANIME ARCHIPELAGO' : 'OPEN SPACE');
           }
         }
       }
-    } else if (isXR && this.blackHole.stage === 'idle' && this.arena === 'room-ar') {
-      const aimHand = this.hands.frameState.right.tracked
-        ? this.hands.frameState.right
-        : this.hands.frameState.left.tracked
-          ? this.hands.frameState.left
-          : null;
-      if (aimHand && !aimHand.isPalmFacingUser) {
-        const hit = this.raycastActiveWorld(aimHand.aimOrigin, aimHand.aimDirection, 38);
-        this.room.updateSurfaceReticle(hit, this.currentMode, elapsed);
+    } else if (isXR && this.blackHole.stage === 'idle') {
+      // Meta Quest 3 VR Open-World Thumbstick Locomotion + Right-Stick Snap Turn!
+      if (isIslandOpen) {
+        const lx = this.hands.leftStick.x;
+        const ly = this.hands.leftStick.y;
+        if (Math.abs(lx) > 0.01 || Math.abs(ly) > 0.01) {
+          _camDir.set(0, 0, -1).applyQuaternion(activeCam.quaternion).setY(0).normalize();
+          _rightVec.set(1, 0, 0).applyQuaternion(activeCam.quaternion).setY(0).normalize();
+          const vrSpeed = 6.5 * dt;
+          this.playerRig.position.addScaledVector(_camDir, -ly * vrSpeed);
+          this.playerRig.position.addScaledVector(_rightVec, lx * vrSpeed);
+          const rx = this.playerRig.position.x;
+          const rz = this.playerRig.position.z + 12;
+          const r = Math.hypot(rx, rz);
+          if (r > 58) {
+            this.playerRig.position.x = (rx / r) * 58;
+            this.playerRig.position.z = (rz / r) * 58 - 12;
+          }
+          const gy = this.island.getGroundHeightAt(
+            this.playerRig.position.x,
+            this.playerRig.position.z,
+            this.playerRig.position.y
+          );
+          this.playerRig.position.y = THREE.MathUtils.lerp(this.playerRig.position.y, gy, 0.18);
+        }
+
+        const rxTurn = this.hands.rightStick.x;
+        if (Math.abs(rxTurn) > 0.65 && !this.xrSnapTurnLatch) {
+          this.xrSnapTurnLatch = true;
+          this.playerRig.rotation.y -= Math.sign(rxTurn) * (Math.PI / 6);
+        } else if (Math.abs(rxTurn) < 0.25) {
+          this.xrSnapTurnLatch = false;
+        }
+      }
+
+      if (this.arena === 'room-ar') {
+        const aimHand = this.hands.frameState.right.tracked
+          ? this.hands.frameState.right
+          : this.hands.frameState.left.tracked
+            ? this.hands.frameState.left
+            : null;
+        if (aimHand && !aimHand.isPalmFacingUser) {
+          const hit = this.raycastActiveWorld(aimHand.aimOrigin, aimHand.aimDirection, 38);
+          this.room.updateSurfaceReticle(hit, this.currentMode, elapsed);
+        } else {
+          this.room.updateSurfaceReticle(null, this.currentMode, elapsed);
+        }
       } else {
         this.room.updateSurfaceReticle(null, this.currentMode, elapsed);
       }
@@ -866,10 +1018,36 @@ class DestroyXRApp {
       this.room.updateSurfaceReticle(null, this.currentMode, elapsed);
     }
 
-    // 4. Step physics, Multi-Chop Anime Island slicing, GPU-instanced destruction, Anime VFX & Black Hole
+    // Check Open-World Place Discovery & Walk-Through Spatial Portal Teleportation!
+    if (isIslandOpen && this.isInActiveExperience && this.blackHole.stage === 'idle') {
+      activeCam.getWorldPosition(_camPos);
+
+      // PURPOSE 1: Walk straight through Portal A or B to teleport across the open world!
+      const warpHit = this.portals.checkPlayerTeleport(_camPos, dt);
+      if (warpHit) {
+        const destFoot = warpHit.exitPos.clone();
+        destFoot.y = this.island.getGroundHeightAt(destFoot.x, destFoot.z, destFoot.y);
+        this.teleportPlayer(destFoot, warpHit.exitNormal);
+        this.notify(`Portal Warp → ${warpHit.exitLabel}!`);
+      }
+
+      if (elapsed - this.lastDiscoveryCheck > 0.35) {
+        this.lastDiscoveryCheck = elapsed;
+        const newlyFound = this.island.checkPlaceDiscovery(_camPos);
+        if (newlyFound) {
+          this.ui.renderPlaces(this.island.getPlaces());
+          this.sound.playScanPulse();
+          this.notify(
+            `PLACE DISCOVERED: ${newlyFound.name}! (${this.island.getDiscoveredCount()}/${this.island.getPlaces().length})`,
+            4200
+          );
+        }
+      }
+    }
+
+    // 4. Step physics, Multi-Chop Anime Island slicing, Purposeful Portals, VFX & Black Hole
     const bhPos = this.blackHole.getSingularityPosition();
     const bhPull = this.blackHole.getGravityPullStrength();
-    const isIslandOpen = this.arena === 'anime-island';
 
     this.island.update(dt, elapsed, bhPos, bhPull);
     this.room.updatePropsPhysics(dt, bhPos, bhPull);
@@ -887,6 +1065,15 @@ class DestroyXRApp {
       this.raycastActiveWorld
     );
     this.portals.update(dt, elapsed, bhPos, bhPull);
+
+    // PURPOSE 3: Portal A vortex pulls sliced buildings, barrels, crates & warriors out of Portal B!
+    if (isIslandOpen && this.portals.isLinked()) {
+      const transferred = this.portals.stepVortexBlockTransfer(this.island.blocks, dt);
+      if (transferred > 0) {
+        this.notify(`Portal Vortex warped ${transferred} sliced object${transferred === 1 ? '' : 's'} out of Portal B!`, 1800);
+      }
+    }
+
     this.windSlash.update(
       dt,
       elapsed,
@@ -900,6 +1087,9 @@ class DestroyXRApp {
             bladeAxis,
             bladeWidth
           );
+          for (const expPos of outcome.explodedPositions) {
+            this.triggerChainExplosion(expPos);
+          }
           if (outcome.newPieceCount > 0) {
             this.markProgress(
               'windSlashed',
@@ -923,31 +1113,59 @@ class DestroyXRApp {
             this.markProgress('windSlashed', `Tore open the sky (#${count}) — sky shards raining down!`);
           }
         : undefined,
-      !isIslandOpen
+      !isIslandOpen,
+      // PURPOSE 2: Redirect flying Dismantle Wind Slashes through Linked Portals!
+      (wavePos, width) => {
+        const redir = this.portals.checkProjectileRedirect(wavePos, width);
+        if (redir) {
+          this.notify(`Portal Redirect! Dismantle Slash warped out of ${redir.exitLabel}!`, 2200);
+        }
+        return redir;
+      }
     );
+
     this.animeVFX.update(dt, elapsed, activeCam, (orb, stepDist) => {
+      // PURPOSE 2: Redirect Pinch Blast orbs through Linked Portals at 1.45x Supercharge!
+      if (orb.portalRedirectCooldown <= 0) {
+        const redir = this.portals.checkProjectileRedirect(orb.group.position, 0.55);
+        if (redir) {
+          this.animeVFX.redirectHollowOrb(orb, redir.exitPos, redir.exitNormal, 1.45);
+          this.notify(`Portal Supercharge! Pinch Blast warped out of ${redir.exitLabel} at 1.45×!`, 2400);
+          return false;
+        }
+      }
+
       const dir = orb.velocity.clone().normalize();
-      const hit = this.raycastActiveWorld(orb.group.position, dir, stepDist + 0.45);
+      const hit = this.raycastActiveWorld(orb.group.position, dir, stepDist + 0.5);
       if (!hit) {
-        // Hollow Orb shot high into the open sky -> SHATTER THE SKY DOME!
-        if (isIslandOpen && dir.y > 0.16 && (orb.group.position.y > 11.5 || orb.age > 0.45)) {
-          this.animeVFX.spawnCartoonFireball(orb.group.position, 0.95);
+        if (isIslandOpen && dir.y > 0.16 && (orb.group.position.y > 12.5 || orb.age > 0.5)) {
+          this.animeVFX.spawnPinchDetonation(orb.group.position, activeCam, orb.power, orb.supercharged);
           const count = this.island.fractureSky(dir, null, 'shatter', orb.power, _camPos);
           this.sound.playGlassCrack(orb.group.position);
-          this.markProgress('surfaceDamaged', `Hollow Orb shattered the sky (#${count})!`);
+          this.markProgress('surfaceDamaged', `Pinch Blast shattered the sky (#${count})!`);
           return true;
         }
         return false;
       }
 
-      this.destruction.damageSurface(hit.surface, hit.point, hit.normal, 1.25);
-      this.animeVFX.spawnCartoonFireball(hit.point, 0.85);
-      this.destruction.spawnExplosionRubble(hit.point, 20, 0xff3b5c);
+      this.destruction.damageSurface(hit.surface, hit.point, hit.normal, orb.supercharged ? 1.55 : 1.25);
+      this.animeVFX.spawnPinchDetonation(hit.point, activeCam, orb.power, orb.supercharged);
+      this.destruction.spawnExplosionRubble(hit.point, orb.supercharged ? 30 : 22, orb.supercharged ? 0xffb838 : 0xff2b6d);
       if (isIslandOpen) {
-        this.island.applyRadialExplosion(hit.point, 5.2, 9.5);
+        this.island.applyRadialExplosion(
+          hit.point,
+          orb.supercharged ? 7.6 : 5.6,
+          orb.supercharged ? 13.5 : 10.0,
+          (expPos) => this.triggerChainExplosion(expPos)
+        );
       }
-      this.simulator.addImpactImpulse(0.42);
-      this.markProgress('surfaceDamaged', `Hollow Orb blasted ${hit.surface.label}!`);
+      this.simulator.addImpactImpulse(orb.supercharged ? 0.65 : 0.45);
+      this.markProgress(
+        'surfaceDamaged',
+        orb.supercharged
+          ? `Supercharged Portal Pinch Blast obliterated ${hit.surface.label}!`
+          : `Pinch Blast detonated on ${hit.surface.label}!`
+      );
       return true;
     });
     this.blackHole.update(dt, elapsed, this.renderer, activeCam);

@@ -405,14 +405,17 @@ export class WindSlashSystem {
       maxDist: number
     ) => { surface: RoomSurface; point: THREE.Vector3; normal: THREE.Vector3; distance: number } | null,
     onSliceSky?: (direction: THREE.Vector3, bladeAxis: THREE.Vector3, power: number) => void,
-    applySurfaceDecal = true
+    applySurfaceDecal = true,
+    onCheckPortalRedirect?: (
+      wavePos: THREE.Vector3,
+      bladeWidth: number
+    ) => { exitPos: THREE.Vector3; exitNormal: THREE.Vector3; exitLabel: string } | null
   ): void {
     if (this.isCharging) {
       this.chargeRibbonMat.uniforms.uTime.value = elapsedTime;
       this.chargeEmitTimer += dt;
       if (this.chargeEmitTimer >= 0.032) {
         this.chargeEmitTimer = 0;
-        // Pull stylized wind-needles INWARD toward the focal cut line while powering up!
         const ang = Math.random() * Math.PI * 2;
         const rad = 0.24 + (1 - this.chargePower) * 0.22;
         const along = (Math.random() - 0.5) * 0.9;
@@ -436,6 +439,23 @@ export class WindSlashSystem {
       wave.bladeMat.uniforms.uFade.value = 1 - Math.pow(t, 2.4);
 
       const stepDist = wave.velocity.length() * dt;
+
+      // PURPOSEFUL PORTAL REDIRECT: If a Dismantle slash flies through Portal A, warp it out of Portal B!
+      if (onCheckPortalRedirect && wave.age > 0.06 && !wave.hitSurfaceIds.has('__portal_warped__')) {
+        const redirect = onCheckPortalRedirect(wave.group.position, wave.width * 0.35);
+        if (redirect) {
+          wave.hitSurfaceIds.add('__portal_warped__');
+          wave.direction.copy(redirect.exitNormal).normalize();
+          wave.velocity.copy(wave.direction).multiplyScalar(38.0);
+          wave.group.position.copy(redirect.exitPos).addScaledVector(wave.direction, 0.5);
+          const upRef = Math.abs(wave.direction.y) < 0.9 ? _upVec : new THREE.Vector3(1, 0, 0);
+          wave.bladeAxis.crossVectors(upRef, wave.direction).normalize();
+          wave.cutPlaneNormal.crossVectors(wave.bladeAxis, wave.direction).normalize();
+          const basis = new THREE.Matrix4().makeBasis(wave.bladeAxis, wave.direction, wave.cutPlaneNormal);
+          wave.group.quaternion.setFromRotationMatrix(basis);
+          wave.age = Math.min(wave.age, 0.25);
+        }
+      }
 
       for (let s = 0; s < sampleFracs.length; s++) {
         _sampleOrigin

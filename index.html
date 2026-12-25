@@ -117,6 +117,14 @@
           <button id="btn-hand-toggle" type="button" class="pill-dark" aria-pressed="true">
             HAND CONTROL: ON
           </button>
+          <button
+            id="btn-places-popover"
+            type="button"
+            class="pill-dark"
+            popovertarget="places-popover"
+          >
+            <span id="places-badge-label">PLACES 1/6</span>
+          </button>
           <button id="btn-new-island" type="button" class="pill-light">
             NEW ISLAND
           </button>
@@ -236,6 +244,46 @@
         </div>
       </nav>
     </div>
+
+    <!-- Open-World Places, Purposeful Portals & Free 3D Models Popover -->
+    <section id="places-popover" popover="auto" class="places-popover" aria-label="Open-World Places and Free 3D Models">
+      <header class="popover-header">
+        <h2>Open-World Places &amp; Portals</h2>
+        <button type="button" class="icon-close" popovertarget="places-popover" popovertargetaction="hide" aria-label="Close">
+          ×
+        </button>
+      </header>
+
+      <div class="portal-purpose-strip">
+        <strong id="portal-link-status">PORTAL PURPOSE: A (CYAN) ↔ B (AMBER)</strong>
+        <p>
+          <strong>1) Walk Through</strong> to teleport across the open world &amp; Floating Sky-Ruins ·
+          <strong>2) Shoot / Slice Through</strong> to redirect &amp; supercharge attacks at 1.45× speed ·
+          <strong>3) Vortex Pull</strong> warps sliced buildings, crates &amp; warriors out of Portal B!
+        </p>
+      </div>
+
+      <div id="places-list" class="places-list" aria-live="polite"></div>
+
+      <div class="glb-drop-bar">
+        <div class="glb-drop-meta">
+          <strong id="glb-pack-status">Loading 14 Free CC0 Stylized .GLB Models…</strong>
+          <a
+            href="https://sketchfab.com/3d-models?features=downloadable&amp;sort_by=-likeCount"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Browse Free Downloadable Sketchfab .GLB Models ↗
+          </a>
+        </div>
+        <div class="glb-drop-actions">
+          <input id="input-glb-file" type="file" accept=".glb,.gltf" hidden />
+          <button id="btn-import-glb" type="button" class="place-btn place-btn-warp">
+            + Drop Sketchfab .GLB
+          </button>
+        </div>
+      </div>
+    </section>
 
     <!-- On-Demand Keys & Voice Popover -->
     <section id="commands-popover" popover="auto" class="commands-popover" aria-label="Controls and gestures">

@@ -1,6 +1,6 @@
-# Destroy XR — Meta Quest 3 Anime Island & Room AR WebXR Experience
+# Destroy XR — Meta Quest 3 Open-World Anime & Room AR WebXR Experience
 
-A **Meta Quest 3 WebXR (`immersive-vr` + `immersive-ar`)** anime & spatial destruction experience built with Three.js, TypeScript, custom GLSL shaders, and WebXR Scene Understanding (`hand-tracking`, `plane-detection`, `mesh-detection`, `anchors`). Seamlessly switch with one click between the cel-shaded daytime **Anime Island** (procedural rocky cliffs, crimson Torii gate, blue-roofed Japanese Dojo, and first-person ink-outlined Sorcerer hands) and **My Room (Spatial AR)** passthrough room destruction — fully playable on both **Meta Quest 3** and desktop browsers.
+A **Meta Quest 3 WebXR (`immersive-vr` + `immersive-ar`)** open-world anime & spatial destruction experience built with Three.js, TypeScript, custom GLSL shaders, real bundled CC0 stylized `.glb` models, and WebXR Scene Understanding (`hand-tracking`, `plane-detection`, `mesh-detection`, `anchors`). Explore 6 discoverable cel-shaded Places across a 160m archipelago, drop in free Sketchfab `.glb` models, use purposeful linked Spatial Portals, or switch with one click to **My Room (Spatial AR)** passthrough room destruction.
 
 ## Live Hosted Experience (HTTPS — Ready for Meta Quest 3 Browser)
 
@@ -10,19 +10,19 @@ Open directly inside **Meta Quest Browser** (or any desktop browser):
 
 ## Features
 
-- **Dual Arenas — 1-Click Switch (`ARENA: ANIME ISLAND` ↔ `ARENA: MY ROOM (AR)`)**
-  - **Cel-Shaded Anime Island**: Daytime anime sky with stylized layered clouds, faceted ink-outlined cliffs, crimson Torii gate, Japanese Dojo pavilion, and a **`NEW ISLAND`** procedural seed generator (`N`).
-  - **My Room (Spatial AR)**: Meta Quest 3 color passthrough with `plane-detection`, `mesh-detection`, 3D LiDAR scan wave, Spatial Anchor pulse pins, and a desktop 3D Room Sandbox fallback.
-- **Anime Powers, Sorcerer Hands & Meta Quest 3 Hand Tracking (25-Joint `XRHand`)**
-  - **Dismantle Straight Slice (`/ah/` Two-Hand Middle-Finger Pinch + Flick)**: Pinch thumb + middle finger on **both hands** to charge glowing wind ribbons, then release for a razor-straight cleave blade with a monochrome **Manga Impact Frame** that physically shears 3D mountain tiers, Dojo roofs, and room walls.
-  - **Quake Fist (`Closed-Fist Charge` + Starburst)**: Hold a closed fist (or `F` on desktop) to fill the bottom **`CHARGE`** meter, then punch/release to detonate a jagged comic starburst, lightning arcs, and a cel-shaded cartoon fireball with puffy ink-outlined smoke.
-  - **Hollow Energy Pinch (Index-Finger Pinch)**: Flick-fire cracking energy orbs that blast cliffs, temple walls, and room surfaces.
-  - **Dimensional Portals (Ring-Finger Pinch)**: Open stereoscopic parallax portals anchored to cliffs, dojo walls, or real-world surfaces (with Meta Quest Persistent Anchor support).
-  - **Left Palm Face-Up**: Unfurls a 3D interactive **Palm Command Dock** in XR space.
-- **Natural Voice Commands & Semantic Room Destruction**
-  - Say **"Crack the window"**, **"Destroy my wall"**, **"Destroy my ceiling"**, **"Open portal"**, **"Wind slash"**, **"Wreck everything"**, **"Black hole"**, or **"Restore room"**.
-- **Black Hole 360° World Scan & Floating Space Finale**
-  - Hold both open palms facing each other (or say **"Black hole"** / press `B`) to sweep a **360° LiDAR scan**, capture a live 360° cubemap snapshot of the island or room, sink the entire 360° world into the singularity, and float inside a 360° cosmic nebula.
+- **160m Stylized Open World & 6 Discoverable Places (`PLACES 1/6`)**
+  - **Sakura Shrine Village**, **Whispering Sakura Forest**, **Harbor Dock & Sailboat Cove**, **Twin Dragon Mountain Peaks**, **Obsidian Duel & Training Grounds**, and the elevated **Floating Sky-Ruins Sanctuary** high in the clouds.
+  - **14 Free CC0 Stylized `.GLB` Models + Live Sketchfab `.GLB` Importer**: Bundles 14 verified CC0-1.0 stylized models (Quaternius CC0 — cottage, gazebo, market stand, wishing well, wooden cart, bonfire, explosive barrels, crates, dock pier, sailboats, trees, katana, and armored guardian), automatically cel-shaded and multi-chop sliceable, plus a **`+ Drop Sketchfab .GLB`** importer in the `PLACES` menu.
+  - **Expressive Stylized Anime People & Interactive Chaos**: 14 roaming villagers, Ronin, sailors, monks, and duelists with calm-to-panicked anime faces, chain-reaction explosive barrels & campfires, sliceable Sakura/Pine trees, and a **shatterable daytime sky dome**.
+- **Purposeful Linked Spatial Portals (`Portal A · CYAN` ↔ `Portal B · AMBER`)**
+  1. **Walk-Through Open-World Teleportation**: Place linked portals anywhere—or open a Fast-Travel Rift from `PLACES`—and step straight through to warp across regions or up onto the **Floating Sky-Ruins Sanctuary**.
+  2. **1.45× Supercharged Combat Redirection**: Fire **Pinch Blasts** or **Dismantle Wind Slashes** into Portal A to launch them supercharged out of Portal B.
+  3. **Vortex Debris & Object Transfer**: Loose sliced building chunks, barrels, crates, and warriors pulled into Portal A launch out of Portal B.
+- **Overhauled Anime Powers & Meta Quest 3 Hand Tracking**
+  - **Recursive Multi-Chop Dismantle (`/ah/` Two-Hand Middle-Finger Pinch + Flick)**: Ring-free stylized GLSL wind-shear charge ribbons, real 3D triangle-plane multi-chop slicing (`MeshSlicer`), and a charged **Triple Cross-Cleave Barrage**.
+  - **Quake Fist (`Closed-Fist Charge`)**: 3D shattered Air-Glass Fracture Dome + dual crimson-and-black "Black Flash" lightning arcs + multi-tone cel-shaded cartoon fireball & billowing smoke.
+  - **Hollow Pinch Blast (`Index-Finger Pinch`)**: Fingertip 4-point star-snap flash, swirling GLSL twin-polarity plasma core orb with energy tail & crackling arcs, cel-shaded plasma shock dome detonation, and clean pitch-black surface blast spots (zero wireframe/rebar mesh).
+  - **Black Hole 360° World Scan & Floating Space Finale**: Hold both open palms facing each other (or press `B`) to 360°-scan and sink the entire world into cosmic space.
 
 ## Running Locally & on Meta Quest 3
 
@@ -37,9 +37,9 @@ npm run dev
 ```
 
 Open `http://localhost:5173` in Chrome/Edge/Firefox.
-- **Drag** mouse to look 360° · **`WASD`** to walk · **Click** any cliff, Dojo, or wall to fire active power directly along the cursor ray
-- Hold & release **`E`** for Straight Dismantle Slice (move mouse horizontally to tilt cut angle) · Hold & release **`F`** for Closed-Fist Quake Charge
-- Press **`N`** (`NEW ISLAND`), **`1`** (Crack Window), **`2`** (Destroy Wall), **`3`** (Collapse Ceiling), **`B`** (Black Hole 360° Finale), **`R`** (Restore)
+- **Drag** mouse to look 360° · **`WASD`** to explore (hold **`Shift`** for Anime Dash!) · **Click** to slice/blast/open portals directly along the cursor ray
+- Open **`PLACES`** in the top bar to discover landmarks, open Fast-Travel Portals, warp to the Floating Sky-Ruins Sanctuary, or drop in a free Sketchfab `.glb`
+- Hold & release **`E`** for Triple Cross-Cleave Dismantle · Hold & release **`F`** for Quake Fist · Press **`N`** (`NEW ISLAND`), **`B`** (Black Hole 360° Finale), **`R`** (Restore)
 
 ### Option B: Meta Quest 3 over Wi-Fi LAN (HTTPS Required for WebXR)
 
