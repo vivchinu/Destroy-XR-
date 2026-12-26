@@ -297,6 +297,11 @@ export class DesktopSimulator {
         this.startWindCharge();
       } else if (k === 'f' && !this.quakeCharging) {
         this.startQuakeCharge();
+      } else if (k === 'g') {
+        this.camera.getWorldPosition(_aimPos);
+        _aimDir.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+        this.callbacks.onGrabToggle(_aimPos.clone().addScaledVector(_aimDir, 0.35), _aimDir.clone());
+        this.shootRecoil = 0.25;
       } else if (k === 'b') {
         this.callbacks.onTriggerBlackHole(this.getAimPoint(2.2));
       } else if (k === '1') {

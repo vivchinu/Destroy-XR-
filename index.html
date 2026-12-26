@@ -96,15 +96,19 @@
       </section>
     </main>
 
-    <!-- Reel-Inspired Ultra-Clean Anime HUD -->
-    <div id="active-hud" class="active-hud" hidden>
+    <!-- Reel-Inspired Ultra-Clean Open-World Game HUD -->
+    <div id="active-hud" class="active-hud" data-hands-visible="true" hidden>
       <header class="hud-top">
         <div class="hud-identity">
           <span class="hud-brand">DESTROY XR</span>
-          <button id="btn-arena-switch" type="button" class="pill-dark" aria-label="Switch between Anime Island and My Room">
-            <span id="arena-label">ARENA: ANIME ISLAND</span>
+          <button id="btn-arena-switch" type="button" class="pill-dark" aria-label="Switch between Open World and My Room AR">
+            <span id="arena-label">OPEN WORLD</span>
           </button>
-          <span id="hud-anchor-count" class="pill-subtle">0 Anchors</span>
+          <span id="hud-score-pill" class="score-pill" aria-label="Game score">
+            <span id="hud-score-val">SCORE 0</span>
+            <span id="hud-combo-badge" class="combo-badge" hidden>×2</span>
+          </span>
+          <span id="hud-anchor-count" class="pill-subtle" hidden>0 Anchors</span>
           <button id="btn-scan-room" type="button" class="pill-subtle" hidden>
             Scan Room
           </button>
@@ -112,10 +116,10 @@
 
         <div class="hud-utilities">
           <button id="btn-hud-xr" type="button" class="pill-accent" hidden>
-            ENTER QUEST 3 XR
+            QUEST 3 XR
           </button>
-          <button id="btn-hand-toggle" type="button" class="pill-dark" aria-pressed="true">
-            HAND CONTROL: ON
+          <button id="btn-boss-warp" type="button" class="pill-boss">
+            ⚔ BOSS
           </button>
           <button
             id="btn-places-popover"
@@ -123,10 +127,13 @@
             class="pill-dark"
             popovertarget="places-popover"
           >
-            <span id="places-badge-label">PLACES 1/6</span>
+            <span id="places-badge-label">DOMAINS 1/6</span>
+          </button>
+          <button id="btn-hand-toggle" type="button" class="pill-dark" aria-pressed="true">
+            HANDS: ON
           </button>
           <button id="btn-new-island" type="button" class="pill-light">
-            NEW ISLAND
+            NEW WORLD
           </button>
           <button id="btn-voice-toggle" type="button" class="pill-subtle" aria-pressed="false">
             <span id="voice-label">Voice</span>
@@ -154,27 +161,43 @@
         </div>
       </header>
 
+      <!-- Multi-Phase Boss Fight HUD (appears only when engaging KRONOS-IX in Domain V!) -->
+      <section id="boss-hud" class="boss-hud" aria-label="Boss battle status" hidden>
+        <div class="boss-hud-row">
+          <span id="boss-phase-badge" class="boss-phase-badge">PHASE I</span>
+          <strong id="boss-name-label" class="boss-name">KRONOS-IX · INTERGALACTIC WAR TITAN</strong>
+          <span id="boss-hp-text" class="boss-hp-text">2400 / 2400</span>
+          <button id="btn-boss-respawn" type="button" class="boss-respawn-btn" hidden>
+            Rematch Boss
+          </button>
+        </div>
+        <progress id="boss-hp-progress" class="boss-progress" max="2400" value="2400" aria-labelledby="boss-name-label"></progress>
+        <p id="boss-tactic-line" class="boss-tactic">
+          SLICE 3 AEGIS SHIELDS · HURL PLASMA CELLS (G) · OR AMBUSH THROUGH A PORTAL (2.5× CRIT)!
+        </p>
+      </section>
+
       <!-- Slim Single-Line Guided Cue -->
       <aside id="mission-panel" class="smart-cue" aria-label="Interactive moves">
         <ol class="cue-dots" aria-label="Moves progress">
-          <li id="step-room" data-done="true" title="World Ready"></li>
+          <li id="step-room" data-done="true" title="Open World Ready"></li>
           <li id="step-wind" data-done="false" title="Dismantle Straight Slice"></li>
-          <li id="step-damage" data-done="false" title="Quake Fist / Hollow Blast"></li>
+          <li id="step-damage" data-done="false" title="Physics Grab / Quake / Hollow"></li>
           <li id="step-portal" data-done="false" title="Spatial Portal"></li>
           <li id="step-blackhole" data-done="false" title="Black Hole 360°"></li>
         </ol>
         <p id="cue-text" class="cue-text">
-          Aim at the left cliff &amp; click — or hold <kbd>E</kbd> for a <strong>Straight Dismantle Slice</strong>
+          Slice buildings &amp; starfighters, press <kbd>G</kbd> to <strong>Force-Grab &amp; Throw</strong>, or tap <strong>⚔ BOSS</strong>!
         </p>
         <button id="btn-dismiss-mission" type="button" class="cue-close" aria-label="Dismiss cue">
           ×
         </button>
       </aside>
 
-      <!-- Minimal Center Precision Sight -->
+      <!-- Minimal Precision Center Sight -->
       <div class="reticle-layer" aria-hidden="true">
         <div id="reticle-ring" class="reticle-dot" data-mode="wind-slash"></div>
-        <div id="reticle-target" class="reticle-target">WALL · Titan Spire Cliff</div>
+        <div id="reticle-target" class="reticle-target">DOMAIN I · SAKURA SHRINE VILLAGE</div>
       </div>
 
       <!-- Reel-Inspired Bottom CHARGE Meter (appears during Fist Quake / Wind Charge) -->
@@ -192,13 +215,13 @@
       <div id="finale-banner" class="finale-banner" hidden>
         <p class="finale-kicker">360° WORLD CAPTURED · REALITY DISSOLVED</p>
         <h2>Floating Inside 360° Space</h2>
-        <p class="finale-sub">Drag or turn 360° around your cosmic void — generate a new island or restore your room anytime.</p>
+        <p class="finale-sub">Drag or turn 360° around your cosmic void — generate a new world or restore your room anytime.</p>
         <button id="btn-finale-restore" type="button" class="btn btn-primary">
           Restore World &amp; Return
         </button>
       </div>
 
-      <!-- Sleek Single-Row Anime Technique Dock -->
+      <!-- Sleek Single-Row Hand Technique Dock (auto-hides when Hands are OFF / not visible!) -->
       <nav class="command-rail" aria-label="Anime destruction techniques">
         <div class="rail-group" role="group" aria-label="Active technique">
           <button type="button" class="rail-btn rail-btn-slice is-active" data-mode="wind-slash" aria-pressed="true">
@@ -219,6 +242,12 @@
               <circle cx="10" cy="10" r="2.2" fill="currentColor" />
             </svg>
             <span>Hollow</span>
+          </button>
+          <button type="button" class="rail-btn rail-btn-grab" data-mode="grab" aria-pressed="false">
+            <svg aria-hidden="true" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9">
+              <path d="M6 12 V5.5 a1.2 1.2 0 0 1 2.4 0 V9 M8.4 9 V4.5 a1.2 1.2 0 0 1 2.4 0 V9 M10.8 9 V5.2 a1.2 1.2 0 0 1 2.4 0 V10 M13.2 10 V7 a1.2 1.2 0 0 1 2.4 0 V12.5 C15.6 15.8 13.2 17.5 10.4 17.5 C7.6 17.5 5.4 15.6 5.4 12.6 V10.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>Force-Grab</span>
           </button>
           <button type="button" class="rail-btn rail-btn-portal" data-mode="portal" aria-pressed="false">
             <svg aria-hidden="true" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -245,10 +274,10 @@
       </nav>
     </div>
 
-    <!-- Open-World Places, Purposeful Portals & Free 3D Models Popover -->
-    <section id="places-popover" popover="auto" class="places-popover" aria-label="Open-World Places and Free 3D Models">
+    <!-- Open-World 6 Domains, Purposeful Portals & Free 3D Models Popover -->
+    <section id="places-popover" popover="auto" class="places-popover" aria-label="Open-World Domains and Free 3D Models">
       <header class="popover-header">
-        <h2>Open-World Places &amp; Portals</h2>
+        <h2>6 Open-World Domains &amp; Portals</h2>
         <button type="button" class="icon-close" popovertarget="places-popover" popovertargetaction="hide" aria-label="Close">
           ×
         </button>
@@ -257,9 +286,9 @@
       <div class="portal-purpose-strip">
         <strong id="portal-link-status">PORTAL PURPOSE: A (CYAN) ↔ B (AMBER)</strong>
         <p>
-          <strong>1) Walk Through</strong> to teleport across the open world &amp; Floating Sky-Ruins ·
-          <strong>2) Shoot / Slice Through</strong> to redirect &amp; supercharge attacks at 1.45× speed ·
-          <strong>3) Vortex Pull</strong> warps sliced buildings, crates &amp; warriors out of Portal B!
+          <strong>1) Walk Through</strong> to travel between all 6 Domains &amp; Floating Sky-Ruins ·
+          <strong>2) Portal Ambush</strong> redirects &amp; supercharges blasts at <strong>2.5× BOSS CRIT</strong> ·
+          <strong>3) Vortex Pull</strong> warps sliced buildings, barrels &amp; warriors out of Portal B!
         </p>
       </div>
 
@@ -288,7 +317,7 @@
     <!-- On-Demand Keys & Voice Popover -->
     <section id="commands-popover" popover="auto" class="commands-popover" aria-label="Controls and gestures">
       <header class="popover-header">
-        <h2>Anime WebXR Controls</h2>
+        <h2>Open-World WebXR Controls</h2>
         <button type="button" class="icon-close" popovertarget="commands-popover" popovertargetaction="hide" aria-label="Close">
           ×
         </button>
@@ -296,31 +325,31 @@
       <dl class="ref-list">
         <div>
           <dt>Dismantle / <kbd>E</kbd></dt>
-          <dd>2-Hand Middle-Finger Pinch + Flick (or hold/release <kbd>E</kbd>, move mouse to tilt straight cut)</dd>
+          <dd>2-Hand Middle-Finger Pinch + Flick (or hold/release <kbd>E</kbd>) to multi-chop buildings, starfighters &amp; Boss shields</dd>
+        </div>
+        <div>
+          <dt>Force-Grab / <kbd>G</kbd></dt>
+          <dd>Fist Grab or click in Force-Grab mode to lift &amp; hurl boulders, explosive kegs, or Boss meteors with real physics!</dd>
         </div>
         <div>
           <dt>Quake Fist / <kbd>F</kbd></dt>
-          <dd>Hold closed fist to fill CHARGE bar → release for Manga Starburst &amp; Fireball</dd>
+          <dd>Hold closed fist (or <kbd>F</kbd>) to fill CHARGE → release for Black Flash air-fracture shockwave</dd>
         </div>
         <div>
           <dt>Hollow Pinch</dt>
-          <dd>Thumb + Index Pinch / Click to fire cracking energy orbs into cliffs &amp; walls</dd>
+          <dd>Thumb + Index Pinch / Click to shoot down Void Interceptors or blast Kronos-IX's Plasma Core</dd>
         </div>
         <div>
           <dt>Spatial Portal</dt>
-          <dd>Thumb + Ring Pinch to anchor a 3D parallax rift on any mountain or wall</dd>
+          <dd>Thumb + Ring Pinch to link Portals A ↔ B for Domain warp, debris vortex, or 2.5× Boss Ambush!</dd>
         </div>
         <div>
           <dt>Black Hole / <kbd>B</kbd></dt>
           <dd>Face both open palms together to 360°-scan &amp; sink the world into deep space</dd>
         </div>
         <div>
-          <dt>New Island / <kbd>N</kbd></dt>
-          <dd>Procedurally generates a fresh cel-shaded anime valley &amp; Japanese dojo</dd>
-        </div>
-        <div>
           <dt>Look &amp; Move</dt>
-          <dd>Drag to look 360° · <kbd>WASD</kbd> to move · Left palm up in Quest 3 for 3D Wrist Dock</dd>
+          <dd>Drag to look · <kbd>WASD</kbd> + <kbd>Shift</kbd> Dash · Quest 3 Left Palm up = 3D Hand Dock (auto-hides when hand drops)</dd>
         </div>
       </dl>
     </section>

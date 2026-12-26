@@ -1,5 +1,6 @@
 import type { OnboardingProgress, PowerMode, WorldArena, XRCapabilities } from '../types/xr';
 import type { OpenWorldPlace } from '../world/AnimeIslandWorld';
+import type { BossHudSnapshot } from '../world/BossSystem';
 
 export interface OnboardingUICallbacks {
   onEnterXR: (options: { enableVoice: boolean; enableCamera: boolean }) => void;
@@ -8,6 +9,8 @@ export interface OnboardingUICallbacks {
   onToggleArena: () => void;
   onToggleHands: () => boolean;
   onNewIslandOrRestore: () => void;
+  onFightBoss: () => void;
+  onRespawnBoss: () => void;
   onSemanticCommand: (cmd: 'crack-window' | 'destroy-wall' | 'destroy-ceiling' | 'restore-room' | 'rescan-room') => void;
   onToggleVoice: () => void;
   onToggleMute: () => void;
@@ -17,10 +20,9 @@ export interface OnboardingUICallbacks {
 }
 
 /**
- * Manages the Launch Studio, reel-inspired high-contrast HUD
- * (`HAND CONTROL: ON`, `PLACES 1/6`, `NEW ISLAND`, `ARENA: ANIME ISLAND` <-> `MY ROOM (AR)`),
- * live bottom `CHARGE` bar, single-line Smart Cue, Open-World Places & Sketchfab
- * GLB Importer popover, and 4-step Onboarding Dialog.
+ * Manages the Launch Studio, Open-World Game HUD (Score/Combo, ⚔ BOSS challenge,
+ * 6 Domains drawer, native `<progress>` Boss Health Bar, strict Hand-Visibility
+ * UI gating, bottom CHARGE bar, and 4-step Onboarding Dialog).
  */
 export class OnboardingUI {
   private launchScreen = document.getElementById('launch-screen') as HTMLElement;
@@ -40,6 +42,10 @@ export class OnboardingUI {
   private btnHudXr = document.getElementById('btn-hud-xr') as HTMLButtonElement;
   private btnArenaSwitch = document.getElementById('btn-arena-switch') as HTMLButtonElement;
   private arenaLabel = document.getElementById('arena-label') as HTMLElement;
+  private hudScorePill = document.getElementById('hud-score-pill') as HTMLElement;
+  private hudScoreVal = document.getElementById('hud-score-val') as HTMLElement;
+  private hudComboBadge = document.getElementById('hud-combo-badge') as HTMLElement;
+  private btnBossWarp = document.getElementById('btn-boss-warp') as HTMLButtonElement;
   private btnHandToggle = document.getElementById('btn-hand-toggle') as HTMLButtonElement;
   private btnPlacesPopover = document.getElementById('btn-places-popover') as HTMLButtonElement;
   private placesBadgeLabel = document.getElementById('places-badge-label') as HTMLElement;
@@ -55,6 +61,14 @@ export class OnboardingUI {
   private voiceLabel = document.getElementById('voice-label') as HTMLElement;
   private btnMuteToggle = document.getElementById('btn-mute-toggle') as HTMLButtonElement;
   private btnFinaleRestore = document.getElementById('btn-finale-restore') as HTMLButtonElement;
+
+  private bossHud = document.getElementById('boss-hud') as HTMLElement;
+  private bossPhaseBadge = document.getElementById('boss-phase-badge') as HTMLElement;
+  private bossNameLabel = document.getElementById('boss-name-label') as HTMLElement;
+  private bossHpText = document.getElementById('boss-hp-text') as HTMLElement;
+  private bossHpProgress = document.getElementById('boss-hp-progress') as HTMLProgressElement;
+  private bossTacticLine = document.getElementById('boss-tactic-line') as HTMLElement;
+  private btnBossRespawn = document.getElementById('btn-boss-respawn') as HTMLButtonElement;
 
   private roomQuickDivider = document.getElementById('room-quick-divider') as HTMLElement;
   private roomQuickGroup = document.getElementById('room-quick-group') as HTMLElement;
@@ -136,12 +150,13 @@ export class OnboardingUI {
     this.btnEnterSandbox.addEventListener('click', () => this.callbacks.onEnterSandbox(getOptions()));
     this.btnArenaSwitch.addEventListener('click', () => this.callbacks.onToggleArena());
     this.btnNewIsland.addEventListener('click', () => this.callbacks.onNewIslandOrRestore());
+    this.btnBossWarp.addEventListener('click', () => this.callbacks.onFightBoss());
+    this.btnBossRespawn.addEventListener('click', () => this.callbacks.onRespawnBoss());
     this.btnScanRoom.addEventListener('click', () => this.callbacks.onSemanticCommand('rescan-room'));
 
     this.btnHandToggle.addEventListener('click', () => {
       const isOn = this.callbacks.onToggleHands();
-      this.btnHandToggle.setAttribute('aria-pressed', String(isOn));
-      this.btnHandToggle.textContent = isOn ? 'HAND CONTROL: ON' : 'HAND CONTROL: OFF';
+      this.setHandsVisibleUI(isOn);
     });
 
     this.btnVoiceToggle.addEventListener('click', () => this.callbacks.onToggleVoice());
@@ -196,6 +211,37 @@ export class OnboardingUI {
     });
   }
 
+  public setHandsVisibleUI(visible: boolean): void {
+    this.activeHud.dataset.handsVisible = String(visible);
+    this.btnHandToggle.setAttribute('aria-pressed', String(visible));
+    this.btnHandToggle.textContent = visible ? 'HANDS: ON' : 'HANDS: OFF';
+  }
+
+  public setScore(score: number, combo: number): void {
+    this.hudScoreVal.textContent = `SCORE ${score.toLocaleString()}`;
+    if (combo >= 2) {
+      this.hudComboBadge.hidden = false;
+      this.hudComboBadge.textContent = `×${combo}`;
+    } else {
+      this.hudComboBadge.hidden = true;
+    }
+  }
+
+  public updateBossHud(snap: BossHudSnapshot | null): void {
+    if (!snap || !snap.engaged) {
+      this.bossHud.hidden = true;
+      return;
+    }
+    this.bossHud.hidden = false;
+    this.bossNameLabel.textContent = snap.name;
+    this.bossPhaseBadge.textContent = snap.alive ? `PHASE ${snap.phase === 1 ? 'I' : snap.phase === 2 ? 'II' : 'III'}` : 'VICTORY';
+    this.bossHpText.textContent = `${snap.hp} / ${snap.maxHp}`;
+    this.bossHpProgress.max = snap.maxHp;
+    this.bossHpProgress.value = snap.hp;
+    this.bossTacticLine.textContent = snap.subtitle;
+    this.btnBossRespawn.hidden = snap.alive;
+  }
+
   public hidePlacesPopover(): void {
     try {
       (this.placesPopover as HTMLElement & { hidePopover?: () => void }).hidePopover?.();
@@ -214,13 +260,14 @@ export class OnboardingUI {
 
   public renderPlaces(places: OpenWorldPlace[]): void {
     const discoveredCount = places.filter((p) => p.discovered).length;
-    this.placesBadgeLabel.textContent = `PLACES ${discoveredCount}/${places.length}`;
+    this.placesBadgeLabel.textContent = `DOMAINS ${discoveredCount}/${places.length}`;
 
     this.placesList.innerHTML = '';
     for (const p of places) {
       const card = document.createElement('div');
       card.className = 'place-card';
       card.dataset.discovered = String(p.discovered);
+      if (p.isBossArena) card.dataset.boss = 'true';
 
       const meta = document.createElement('div');
       meta.className = 'place-meta';
@@ -229,10 +276,10 @@ export class OnboardingUI {
       titleRow.className = 'place-title-row';
 
       const nameEl = document.createElement('span');
-      nameEl.textContent = p.name;
+      nameEl.textContent = `${p.domainCode} · ${p.name}`;
       const badgeEl = document.createElement('span');
       badgeEl.className = 'place-badge';
-      badgeEl.textContent = p.discovered ? 'FOUND' : 'EXPLORE';
+      badgeEl.textContent = p.isBossArena ? 'BOSS' : p.discovered ? 'FOUND' : 'EXPLORE';
       titleRow.append(nameEl, badgeEl);
 
       const subEl = document.createElement('div');
@@ -257,7 +304,7 @@ export class OnboardingUI {
       const btnWarp = document.createElement('button');
       btnWarp.type = 'button';
       btnWarp.className = 'place-btn place-btn-warp';
-      btnWarp.textContent = 'Warp';
+      btnWarp.textContent = p.isBossArena ? '⚔ Fight' : 'Warp';
       btnWarp.dataset.placeWarp = p.id;
       btnWarp.addEventListener('click', () => {
         this.callbacks.onWarpToPlace(p.id);
@@ -295,11 +342,11 @@ export class OnboardingUI {
     }
 
     this.capAnchors.textContent = caps.supportsImmersiveAR
-      ? 'Anime VR · Spatial AR'
-      : 'Anime Open World · Room Sim';
+      ? '6 Domains VR · Spatial AR'
+      : '6 Domains · Boss Fight · Room Sim';
     this.capAnchors.dataset.state = caps.supportsImmersiveAR ? 'ready' : 'fallback';
 
-    this.capVoice.textContent = caps.hasSpeechRecognition ? '25-Joint + Voice' : '25-Joint Hands';
+    this.capVoice.textContent = caps.hasSpeechRecognition ? '3D Hand Mesh + Voice' : '3D Hand Mesh';
     this.capVoice.dataset.state = caps.hasSpeechRecognition ? 'ready' : 'fallback';
     if (!caps.hasSpeechRecognition) {
       this.optVoice.checked = false;
@@ -315,12 +362,18 @@ export class OnboardingUI {
 
   public setArenaUI(arena: WorldArena): void {
     const isIsland = arena === 'anime-island';
-    this.arenaLabel.textContent = isIsland ? 'ARENA: OPEN WORLD' : 'ARENA: MY ROOM (AR)';
-    this.btnNewIsland.textContent = isIsland ? 'NEW ISLAND' : 'RESTORE ROOM';
+    this.arenaLabel.textContent = isIsland ? 'OPEN WORLD' : 'MY ROOM (AR)';
+    this.btnNewIsland.textContent = isIsland ? 'NEW WORLD' : 'RESTORE ROOM';
     this.btnPlacesPopover.hidden = !isIsland;
+    this.btnBossWarp.hidden = !isIsland;
+    this.hudScorePill.hidden = !isIsland;
+    this.hudAnchorCount.hidden = isIsland;
     this.btnScanRoom.hidden = isIsland;
     this.roomQuickDivider.hidden = isIsland;
     this.roomQuickGroup.hidden = isIsland;
+    if (!isIsland) {
+      this.bossHud.hidden = true;
+    }
   }
 
   public showLaunchView(status?: string): void {
@@ -380,20 +433,20 @@ export class OnboardingUI {
     if (!progress.windSlashed) {
       this.cueText.innerHTML =
         arena === 'anime-island'
-          ? 'Click repeatedly to <strong>Multi-Chop</strong> buildings, trees, warriors &amp; the sky — hold <kbd>E</kbd> for Triple Cleave'
+          ? 'Slice buildings &amp; starfighters, press <kbd>G</kbd> to <strong>Force-Grab &amp; Throw</strong>, or tap <strong>⚔ BOSS</strong>!'
           : 'Hold <kbd>E</kbd> (or 2-Hand Mid Pinch) to <strong>Straight Slice</strong> your room';
     } else if (!progress.surfaceDamaged) {
       this.cueText.innerHTML =
-        'Hold <kbd>F</kbd> (or select <strong>Quake Fist</strong>) to fill CHARGE &amp; shatter the valley';
+        'Press <kbd>G</kbd> to <strong>Force-Grab &amp; Hurl</strong> barrels/boulders, or hold <kbd>F</kbd> for <strong>Quake Fist</strong>';
     } else if (!progress.portalOpened) {
-      this.cueText.innerHTML = 'Select <strong>Portal</strong> &amp; click any cliff or wall to anchor a rift';
+      this.cueText.innerHTML = 'Select <strong>Portal</strong> to link 2 rifts — warp Domains or deal <strong>2.5× Boss Ambush Crit</strong>!';
     } else if (!progress.blackHoleTriggered) {
-      this.cueText.innerHTML = 'Press <kbd>B</kbd> (or tap <strong>Black Hole</strong>) to 360°-scan &amp; sink into space';
+      this.cueText.innerHTML = 'Challenge <strong>⚔ BOSS</strong> in Domain V, or press <kbd>B</kbd> for the <strong>Black Hole 360° Finale</strong>';
     } else {
       this.cueText.innerHTML =
         arena === 'anime-island'
-          ? 'All moves mastered — tap <strong>NEW ISLAND</strong> or switch to <strong>MY ROOM (AR)</strong>'
-          : 'All moves mastered — tap <strong>Scan Room</strong> or switch to <strong>ANIME ISLAND</strong>';
+          ? 'Mastered! Fight <strong>⚔ BOSS</strong>, explore all 6 <strong>DOMAINS</strong>, or tap <strong>NEW WORLD</strong>'
+          : 'All moves mastered — tap <strong>Scan Room</strong> or switch to <strong>OPEN WORLD</strong>';
     }
   }
 

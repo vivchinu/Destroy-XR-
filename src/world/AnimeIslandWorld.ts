@@ -30,6 +30,7 @@ export type IslandBlockCategory = 'mountain' | 'building' | 'tree' | 'person' | 
 
 export interface OpenWorldPlace {
   id: string;
+  domainCode: string;
   name: string;
   subtitle: string;
   position: THREE.Vector3;
@@ -38,7 +39,9 @@ export interface OpenWorldPlace {
   discoveryRadius: number;
   discovered: boolean;
   beaconColor: number;
+  sunTintHex: number;
   elevationY: number;
+  isBossArena?: boolean;
   beaconMesh?: THREE.Mesh;
 }
 
@@ -58,6 +61,11 @@ export interface DestructibleStructureBlock {
   isShattered: boolean;
   isExplosive: boolean;
   exploded: boolean;
+  isGrabbed: boolean;
+  grabbedBy: 'left' | 'right' | null;
+  isThrownProjectile: boolean;
+  mass: number;
+  lastImpactAt: number;
   slicePauseTimer: number;
   pendingVelocity: THREE.Vector3;
   pendingAngular: THREE.Vector3;
@@ -74,13 +82,29 @@ export interface DestructibleStructureBlock {
   portalCooldown?: number;
 }
 
+export interface PhysicsImpactCallbacks {
+  onChainExplosion?: (pos: THREE.Vector3) => void;
+  onBlockCollision?: (pos: THREE.Vector3, speed: number, mass: number, isThrown: boolean, hitLabel: string) => void;
+  onThrownBlockStep?: (block: DestructibleStructureBlock) => boolean;
+}
+
 interface RoamingPerson {
   groupKey: string;
   role: string;
+  dialogueIdle: string;
   bodyBlock: DestructibleStructureBlock;
   headBlock: DestructibleStructureBlock;
   hatBlock: DestructibleStructureBlock;
-  propBlock?: DestructibleStructureBlock;
+  leftArmPivot: THREE.Group;
+  rightArmPivot: THREE.Group;
+  leftLegPivot: THREE.Group;
+  rightLegPivot: THREE.Group;
+  speechSprite: THREE.Sprite;
+  speechCanvas: HTMLCanvasElement;
+  speechTex: THREE.CanvasTexture;
+  currentSpeech: string;
+  speechTimer: number;
+  celebrateTimer: number;
   originX: number;
   originZ: number;
   groundY: number;
@@ -92,6 +116,7 @@ interface RoamingPerson {
   bobPhase: number;
   alive: boolean;
   isPanickedVisual: boolean;
+  wavingAtPlayer: boolean;
 }
 
 interface PetalSlot {
@@ -325,6 +350,9 @@ export class AnimeIslandWorld {
   private groundSurfaces: RoomSurface[] = [];
 
   private roamingPeople: RoamingPerson[] = [];
+  private grabbedBlocks: Record<'left' | 'right', DestructibleStructureBlock | null> = { left: null, right: null };
+  private grabTetherLine: THREE.Line;
+  private grabHaloMesh: THREE.Mesh;
   private skyRiftCursor = 0;
   private skyDamageCount = 0;
 
@@ -375,6 +403,32 @@ export class AnimeIslandWorld {
     this.oceanMesh.rotation.x = -Math.PI / 2;
     this.oceanMesh.position.y = -0.45;
     this.worldGroup.add(this.oceanMesh);
+
+    // Telekinetic Force-Grab tether line & energy halo
+    const tetherGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(),
+      new THREE.Vector3()
+    ]);
+    this.grabTetherLine = new THREE.Line(
+      tetherGeo,
+      new THREE.LineBasicMaterial({ color: 0x7ef2ff, transparent: true, opacity: 0.9 })
+    );
+    this.grabTetherLine.visible = false;
+    this.grabTetherLine.frustumCulled = false;
+    this.worldGroup.add(this.grabTetherLine);
+
+    this.grabHaloMesh = new THREE.Mesh(
+      new THREE.TorusGeometry(0.9, 0.045, 8, 24),
+      new THREE.MeshBasicMaterial({
+        color: 0xa685ff,
+        transparent: true,
+        opacity: 0.8,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
+    );
+    this.grabHaloMesh.visible = false;
+    this.worldGroup.add(this.grabHaloMesh);
 
     // GPU-instanced fluttering Sakura blossoms & leaves
     const petalGeo = new THREE.PlaneGeometry(0.15, 0.1);
@@ -474,6 +528,10 @@ export class AnimeIslandWorld {
       rockB: new THREE.MeshToonMaterial({ color: 0xcfdbe8, map: this.atlas.rock, gradientMap: g }),
       mossRock: new THREE.MeshToonMaterial({ color: 0x7dc252, map: this.atlas.rock, gradientMap: g }),
       skyStone: new THREE.MeshToonMaterial({ color: 0xdbe9ff, map: this.atlas.rock, gradientMap: g }),
+      obsidian: new THREE.MeshToonMaterial({ color: 0x262336, map: this.atlas.rock, gradientMap: g }),
+      wreckSteel: new THREE.MeshToonMaterial({ color: 0x5c687f, map: this.atlas.rock, gradientMap: g }),
+      alienGlow: new THREE.MeshBasicMaterial({ color: 0xff2e6b }) as unknown as THREE.MeshToonMaterial,
+      plasmaCore: new THREE.MeshBasicMaterial({ color: 0x54f2ff }) as unknown as THREE.MeshToonMaterial,
       roofBlue: new THREE.MeshToonMaterial({ color: 0xffffff, map: this.atlas.roofTile, gradientMap: g }),
       roofDark: new THREE.MeshToonMaterial({ color: 0xd0dffc, map: this.atlas.roofTile, gradientMap: g }),
       roofRed: new THREE.MeshToonMaterial({ color: 0xd94b3d, map: this.atlas.roofTile, gradientMap: g }),
@@ -492,6 +550,11 @@ export class AnimeIslandWorld {
       lanternGlow: new THREE.MeshBasicMaterial({ color: 0xffe49e }) as unknown as THREE.MeshToonMaterial,
       faceCalm: new THREE.MeshToonMaterial({ color: 0xffffff, map: this.atlas.animeFaceCalm, gradientMap: g }),
       facePanic: new THREE.MeshToonMaterial({ color: 0xffffff, map: this.atlas.animeFacePanic, gradientMap: g }),
+      skin: new THREE.MeshToonMaterial({ color: 0xf4c7a9, gradientMap: g }),
+      trouserDark: new THREE.MeshToonMaterial({ color: 0x263147, gradientMap: g }),
+      bootDark: new THREE.MeshToonMaterial({ color: 0x191d28, gradientMap: g }),
+      hairDark: new THREE.MeshToonMaterial({ color: 0x1e2230, gradientMap: g }),
+      hairAuburn: new THREE.MeshToonMaterial({ color: 0x703927, gradientMap: g }),
       strawHat: new THREE.MeshToonMaterial({ color: 0xe6c36e, map: this.atlas.woodBark, gradientMap: g }),
       sailorCap: new THREE.MeshToonMaterial({ color: 0xeef5ff, gradientMap: g }),
       kimonoIndigo: new THREE.MeshToonMaterial({ color: 0x4164a8, map: this.atlas.kimono, gradientMap: g }),
@@ -538,6 +601,218 @@ export class AnimeIslandWorld {
     return this.places.filter((p) => p.discovered).length;
   }
 
+  public getBossArenaPosition(): THREE.Vector3 {
+    const bossDomain = this.places.find((p) => p.isBossArena);
+    return bossDomain ? bossDomain.position.clone() : new THREE.Vector3(24, 0, 18);
+  }
+
+  /** Returns the nearest Open-World Domain to the player for dynamic atmosphere & HUD! */
+  public getActiveDomainAt(viewerPos: THREE.Vector3): OpenWorldPlace | null {
+    if (this.places.length === 0) return null;
+    let best = this.places[0];
+    let bestDistSq = Infinity;
+    for (let i = 0; i < this.places.length; i++) {
+      const p = this.places[i];
+      const dy = (viewerPos.y - (p.elevationY + 1.6)) * 2.5;
+      const dx = viewerPos.x - p.position.x;
+      const dz = viewerPos.z - p.position.z;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  public isHoldingBlock(side: 'left' | 'right' = 'right'): boolean {
+    return this.grabbedBlocks[side] !== null;
+  }
+
+  public getGrabbedBlock(side: 'left' | 'right' = 'right'): DestructibleStructureBlock | null {
+    return this.grabbedBlocks[side];
+  }
+
+  /**
+   * Telekinetic Force-Grab: locks onto ANY destructible building chunk, boulder,
+   * explosive barrel, tree, sailboat, villager, or detached Boss armor plate!
+   */
+  public startGrabBlock(
+    origin: THREE.Vector3,
+    direction: THREE.Vector3,
+    side: 'left' | 'right' = 'right',
+    maxDist = 30
+  ): DestructibleStructureBlock | null {
+    if (!this.worldGroup.visible) return null;
+    if (this.grabbedBlocks[side]) return this.grabbedBlocks[side];
+
+    let chosen: DestructibleStructureBlock | null = null;
+    const hit = this.raycastSurfaces(origin, direction, maxDist);
+    if (hit && hit.surface.mesh.userData.islandBlock) {
+      chosen = hit.surface.mesh.userData.islandBlock as DestructibleStructureBlock;
+    }
+
+    // Soft magnetic cone snap so grabbing moving chunks & barrels feels awesome!
+    if (!chosen) {
+      _v2.copy(direction).normalize();
+      let bestScore = -Infinity;
+      for (let i = 0; i < this.blocks.length; i++) {
+        const b = this.blocks[i];
+        if (b.isGrabbed) continue;
+        _v1.copy(b.mesh.position).sub(origin);
+        const dist = _v1.length();
+        if (dist < 0.4 || dist > maxDist) continue;
+        _v1.divideScalar(dist);
+        const dot = _v1.dot(_v2);
+        if (dot > 0.88) {
+          const score = dot * 12 - dist * 0.14 + (b.isExplosive ? 2.5 : 0) + (b.isDynamic ? 1.2 : 0);
+          if (score > bestScore) {
+            bestScore = score;
+            chosen = b;
+          }
+        }
+      }
+    }
+
+    if (!chosen || chosen.isGrabbed) return null;
+
+    // Ripping out a bottom support collapses everything stacked above it!
+    const wasStatic = !chosen.isDynamic;
+    const prevPos = chosen.mesh.position.clone();
+    chosen.isGrabbed = true;
+    chosen.grabbedBy = side;
+    chosen.isDynamic = true;
+    chosen.isSleeping = false;
+    chosen.isShattered = true;
+    chosen.isThrownProjectile = false;
+    chosen.slicePauseTimer = 0;
+    chosen.velocity.set(0, 0, 0);
+    chosen.angularVelocity.set(0.6, 1.4, 0.4);
+    this.grabbedBlocks[side] = chosen;
+
+    if (chosen.category === 'person') {
+      for (const p of this.roamingPeople) {
+        if (p.groupKey === chosen.structureGroup) p.alive = false;
+      }
+    }
+
+    if (wasStatic) {
+      this.propagateStructuralCollapse(prevPos, chosen.structureGroup, chosen.radius, direction);
+    }
+    return chosen;
+  }
+
+  public moveGrabbedBlock(
+    targetPos: THREE.Vector3,
+    handOrigin: THREE.Vector3,
+    side: 'left' | 'right' = 'right'
+  ): void {
+    const b = this.grabbedBlocks[side];
+    if (!b) return;
+    const prev = _v1.copy(b.mesh.position);
+    b.mesh.position.lerp(targetPos, 0.28);
+    // Keep track of carried velocity for smooth natural release
+    b.velocity.copy(b.mesh.position).sub(prev).multiplyScalar(32);
+
+    // Update glowing Telekinetic Tether Beam & Orbiting Halo!
+    const posAttr = this.grabTetherLine.geometry.attributes.position as THREE.BufferAttribute;
+    posAttr.setXYZ(0, handOrigin.x, handOrigin.y, handOrigin.z);
+    posAttr.setXYZ(1, b.mesh.position.x, b.mesh.position.y, b.mesh.position.z);
+    posAttr.needsUpdate = true;
+    this.grabTetherLine.visible = true;
+
+    this.grabHaloMesh.visible = true;
+    this.grabHaloMesh.position.copy(b.mesh.position);
+    const haloScale = Math.max(0.5, Math.min(2.6, b.radius * 1.15));
+    this.grabHaloMesh.scale.setScalar(haloScale);
+  }
+
+  public releaseGrabbedBlock(
+    throwVelocity: THREE.Vector3,
+    side: 'left' | 'right' = 'right'
+  ): DestructibleStructureBlock | null {
+    const b = this.grabbedBlocks[side];
+    if (!b) return null;
+    this.grabbedBlocks[side] = null;
+    b.isGrabbed = false;
+    b.grabbedBy = null;
+    b.isDynamic = true;
+    b.isSleeping = false;
+    b.isThrownProjectile = true;
+    b.velocity.copy(throwVelocity);
+    b.angularVelocity.set(
+      (Math.random() - 0.5) * 9,
+      (Math.random() - 0.5) * 9,
+      (Math.random() - 0.5) * 9
+    );
+
+    if (!this.grabbedBlocks.left && !this.grabbedBlocks.right) {
+      this.grabTetherLine.visible = false;
+      this.grabHaloMesh.visible = false;
+    }
+    return b;
+  }
+
+  /**
+   * Spawns a detached physics-active world block (e.g., sliced Kronos-IX Boss
+   * Aegis Shield Plate or Plasma Meteor!) that players can slice OR Force-Grab & throw!
+   */
+  public spawnDetachedPhysicsBlock(
+    mesh: THREE.Mesh,
+    label: string,
+    velocity: THREE.Vector3,
+    radius: number,
+    halfHeight: number,
+    isExplosive = false
+  ): DestructibleStructureBlock {
+    const b = this.registerBlock(
+      mesh,
+      'furniture',
+      label,
+      `boss-debris-${++this.idCounter}`,
+      'prop',
+      halfHeight,
+      radius,
+      true,
+      0xff3b6b,
+      1,
+      null,
+      isExplosive,
+      true
+    );
+    b.isDynamic = true;
+    b.isShattered = true;
+    b.velocity.copy(velocity);
+    b.angularVelocity.set(
+      (Math.random() - 0.5) * 6,
+      (Math.random() - 0.5) * 6,
+      (Math.random() - 0.5) * 6
+    );
+    this.pruneBlocksIfNeeded();
+    return b;
+  }
+
+  /** Causes nearby villagers to wave & cheer after a Drone Rescue or Boss Victory! */
+  public celebratePeople(epicenter?: THREE.Vector3, radius = 999, message = 'YOU SAVED US!!'): void {
+    for (let i = 0; i < this.roamingPeople.length; i++) {
+      const p = this.roamingPeople[i];
+      if (!p.alive) continue;
+      if (epicenter && p.bodyBlock.mesh.position.distanceTo(epicenter) > radius) continue;
+      p.panicTimer = 0;
+      p.celebrateTimer = 5.5;
+      this.setPersonSpeech(p, message, 5.5);
+    }
+  }
+
+  public hasNearbyVillager(pos: THREE.Vector3, radius = 16): boolean {
+    for (let i = 0; i < this.roamingPeople.length; i++) {
+      const p = this.roamingPeople[i];
+      if (!p.alive) continue;
+      if (p.bodyBlock.mesh.position.distanceTo(pos) <= radius) return true;
+    }
+    return false;
+  }
+
   /**
    * Returns floor elevation at `(x, z)` so the player can walk seamlessly on
    * BOTH the 160m main valley island AND up on the Floating Sky-Ruins Sanctuary!
@@ -551,7 +826,7 @@ export class AnimeIslandWorld {
   }
 
   /**
-   * Checks if the player has discovered a new Open-World Place by walking or
+   * Checks if the player has discovered a new Open-World Domain by walking or
    * portaling into its region!
    */
   public checkPlaceDiscovery(viewerPos: THREE.Vector3): OpenWorldPlace | null {
@@ -758,6 +1033,11 @@ export class AnimeIslandWorld {
       isShattered: false,
       isExplosive,
       exploded: false,
+      isGrabbed: false,
+      grabbedBy: null,
+      isThrownProjectile: false,
+      mass: Math.max(0.4, Math.min(24, radius * radius * halfHeight * 3.5)),
+      lastImpactAt: -10,
       slicePauseTimer: 0,
       pendingVelocity: new THREE.Vector3(),
       pendingAngular: new THREE.Vector3(),
@@ -782,6 +1062,12 @@ export class AnimeIslandWorld {
   }
 
   private removeBlock(block: DestructibleStructureBlock): void {
+    if (this.grabbedBlocks.left === block) this.grabbedBlocks.left = null;
+    if (this.grabbedBlocks.right === block) this.grabbedBlocks.right = null;
+    if (!this.grabbedBlocks.left && !this.grabbedBlocks.right) {
+      this.grabTetherLine.visible = false;
+      this.grabHaloMesh.visible = false;
+    }
     const idx = this.blocks.indexOf(block);
     if (idx !== -1) this.blocks.splice(idx, 1);
     this.islandGroup.remove(block.mesh);
@@ -798,6 +1084,7 @@ export class AnimeIslandWorld {
       let oldest = Infinity;
       for (let i = 0; i < this.blocks.length; i++) {
         const b = this.blocks[i];
+        if (b.isGrabbed) continue;
         if (b.chopDepth >= 2 && b.createdAt < oldest) {
           oldest = b.createdAt;
           candidateIdx = i;
@@ -806,6 +1093,7 @@ export class AnimeIslandWorld {
       if (candidateIdx === -1) {
         for (let i = 0; i < this.blocks.length; i++) {
           const b = this.blocks[i];
+          if (b.isGrabbed) continue;
           if (b.isDynamic && b.createdAt < oldest) {
             oldest = b.createdAt;
             candidateIdx = i;
@@ -825,6 +1113,15 @@ export class AnimeIslandWorld {
   }
 
   private clearIsland(): void {
+    this.grabbedBlocks.left = null;
+    this.grabbedBlocks.right = null;
+    this.grabTetherLine.visible = false;
+    this.grabHaloMesh.visible = false;
+
+    for (const p of this.roamingPeople) {
+      p.speechTex.dispose();
+      (p.speechSprite.material as THREE.SpriteMaterial).dispose();
+    }
     for (const b of this.blocks) {
       this.islandGroup.remove(b.mesh);
       if (b.chopDepth > 0) b.mesh.geometry.dispose();
@@ -877,92 +1174,105 @@ export class AnimeIslandWorld {
     const placeSpecs: Array<Omit<OpenWorldPlace, 'beaconMesh'>> = [
       {
         id: 'sakura-village',
+        domainCode: 'DOMAIN I',
         name: 'Sakura Shrine Village',
-        subtitle: 'Grand Dojo · 3-Story Pagoda · Tea Stall & Torii Plaza',
+        subtitle: 'Grand Dojo · 3-Story Pagoda · Villagers & Explosive Sake Kegs',
         position: new THREE.Vector3(0, 0, -8),
         portalDest: new THREE.Vector3(0, 0, 1.5),
         portalNormal: new THREE.Vector3(0, 0, -1),
         discoveryRadius: 14,
         discovered: true,
         beaconColor: 0xffa6c9,
+        sunTintHex: 0xfff4d9,
         elevationY: 0
       },
       {
         id: 'whispering-forest',
+        domainCode: 'DOMAIN II',
         name: 'Whispering Sakura Forest',
-        subtitle: 'Ancient Shrine Gazebo · Campfires · Forest Scouts',
+        subtitle: 'Spirit Gazebo · Campfires · Forest Scouts & Sliceable Trees',
         position: new THREE.Vector3(-28, 0, -24),
         portalDest: new THREE.Vector3(-22, 0, -20),
         portalNormal: new THREE.Vector3(-0.7, 0, -0.7).normalize(),
         discoveryRadius: 14,
         discovered: false,
         beaconColor: 0x62f28e,
+        sunTintHex: 0xe6fce8,
         elevationY: 0
       },
       {
         id: 'harbor-cove',
+        domainCode: 'DOMAIN III',
         name: 'Harbor Dock & Sailboat Cove',
-        subtitle: 'Wooden Piers · Stylized Sailboats · Explosive Cargo',
+        subtitle: 'Timber Piers · Sailboats · Explosive Powder Barrels & Sailors',
         position: new THREE.Vector3(34, 0, -18),
         portalDest: new THREE.Vector3(28, 0, -15),
         portalNormal: new THREE.Vector3(0.8, 0, -0.5).normalize(),
         discoveryRadius: 15,
         discovered: false,
         beaconColor: 0x45e6ff,
+        sunTintHex: 0xe3f6ff,
         elevationY: 0
       },
       {
         id: 'dragon-peaks',
+        domainCode: 'DOMAIN IV',
         name: 'Twin Dragon Mountain Peaks',
-        subtitle: 'Sliceable Cliff Fortress · Giant Katana Relic · Knights',
+        subtitle: 'Sliceable Cliff Fortress · Giant Katana Monument · Guardians',
         position: new THREE.Vector3(-4, 0, -48),
         portalDest: new THREE.Vector3(-4, 0, -39),
         portalNormal: new THREE.Vector3(0, 0, -1),
         discoveryRadius: 15,
         discovered: false,
         beaconColor: 0xff8a3d,
+        sunTintHex: 0xffe9ce,
         elevationY: 0
       },
       {
-        id: 'duel-arena',
-        name: 'Obsidian Duel & Training Grounds',
-        subtitle: 'Sparring Ring · Weapon Racks · Rival Warriors',
-        position: new THREE.Vector3(22, 0, 16),
-        portalDest: new THREE.Vector3(16, 0, 12),
-        portalNormal: new THREE.Vector3(0.7, 0, 0.7).normalize(),
-        discoveryRadius: 14,
+        id: 'warfront-crater',
+        domainCode: 'DOMAIN V · BOSS',
+        name: 'Intergalactic Warfront Crater',
+        subtitle: '⚔ KRONOS-IX WAR TITAN · Alien Pylons · Downed Starfighters',
+        position: new THREE.Vector3(24, 0, 18),
+        portalDest: new THREE.Vector3(12, 0, 10),
+        portalNormal: new THREE.Vector3(0.76, 0, 0.64).normalize(),
+        discoveryRadius: 16,
         discovered: false,
-        beaconColor: 0xff3b6b,
-        elevationY: 0
+        beaconColor: 0xff285a,
+        sunTintHex: 0xffceda,
+        elevationY: 0,
+        isBossArena: true
       },
       {
         id: 'sky-ruins',
-        name: 'Floating Sky-Ruins Sanctuary',
-        subtitle: 'High in the Clouds — Reachable via Spatial Portals!',
+        domainCode: 'DOMAIN VI',
+        name: 'Celestial Sky-Ruins Sanctuary',
+        subtitle: 'Floating High in the Clouds — Reachable via Spatial Portals!',
         position: new THREE.Vector3(0, 15.5, -30),
         portalDest: new THREE.Vector3(0, 15.5, -24.5),
         portalNormal: new THREE.Vector3(0, 0, -1),
         discoveryRadius: 13,
         discovered: false,
         beaconColor: 0xffe066,
+        sunTintHex: 0xfff8e2,
         elevationY: 15.5
       }
     ];
 
-    const beaconGeo = new THREE.CylinderGeometry(0.18, 0.72, 26, 8, 1, true);
+    const beaconGeo = new THREE.CylinderGeometry(0.22, 0.84, 30, 8, 1, true);
     for (const spec of placeSpecs) {
       let beaconMesh: THREE.Mesh | undefined;
       if (!spec.discovered) {
         const beaconMat = new THREE.MeshBasicMaterial({
           color: spec.beaconColor,
           transparent: true,
-          opacity: 0.24,
+          opacity: spec.isBossArena ? 0.36 : 0.24,
           side: THREE.DoubleSide,
           blending: THREE.AdditiveBlending,
           depthWrite: false
         });
         beaconMesh = new THREE.Mesh(beaconGeo, beaconMat);
-        beaconMesh.position.set(spec.position.x, spec.elevationY + 13, spec.position.z);
+        beaconMesh.position.set(spec.position.x, spec.elevationY + 15, spec.position.z);
         this.islandGroup.add(beaconMesh);
       }
       this.places.push({ ...spec, beaconMesh });
@@ -983,23 +1293,23 @@ export class AnimeIslandWorld {
     groundMesh.position.set(0, -0.45, -12);
     this.registerGroundSurface(groundMesh, 'Emerald Open-World Meadow', 130, 130);
 
-    // Main north-south cobblestone road (Sakura Village -> Twin Dragon Mountain Peaks)
+    // Main north-south cobblestone road (Domain I -> Domain IV)
     const mainRoad = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 56), this.sharedMaterials.cobble);
     mainRoad.rotation.x = -Math.PI / 2;
     mainRoad.position.set(0, 0.018, -22);
     this.islandGroup.add(mainRoad);
 
-    // East-west highway (Whispering Forest <-> Sakura Village <-> Harbor Dock Cove)
+    // East-west highway (Domain II <-> Domain I <-> Domain III)
     const eastWestRoad = new THREE.Mesh(new THREE.PlaneGeometry(68, 3.0), this.sharedMaterials.cobble);
     eastWestRoad.rotation.x = -Math.PI / 2;
     eastWestRoad.position.set(2, 0.016, -16);
     this.islandGroup.add(eastWestRoad);
 
-    // Diagonal road to Obsidian Duel Arena
-    const arenaRoad = new THREE.Mesh(new THREE.PlaneGeometry(3.0, 28), this.sharedMaterials.cobble);
+    // Diagonal road to Domain V: Intergalactic Warfront Crater
+    const arenaRoad = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 30), this.sharedMaterials.cobble);
     arenaRoad.rotation.x = -Math.PI / 2;
-    arenaRoad.rotation.z = -0.68;
-    arenaRoad.position.set(11, 0.015, 7);
+    arenaRoad.rotation.z = -0.72;
+    arenaRoad.position.set(12, 0.015, 8);
     this.islandGroup.add(arenaRoad);
 
     // Winding Cel-Shaded Valley Stream leading out to Harbor Cove
@@ -1009,10 +1319,10 @@ export class AnimeIslandWorld {
     streamMesh.position.set(10, 0.012, -13.2);
     this.islandGroup.add(streamMesh);
 
-    // 2. FLOATING SKY-RUINS SANCTUARY (High in the clouds at y = 15.5!)
+    // 2. DOMAIN VI: CELESTIAL SKY-RUINS SANCTUARY (High in the clouds at y = 15.5!)
     this.buildFloatingSkySanctuary(0, 15.5, -30);
 
-    // 3. REGION 1: SAKURA SHRINE VILLAGE (Spawn Courtyard)
+    // 3. DOMAIN I: SAKURA SHRINE VILLAGE (Spawn Courtyard)
     this.buildJapaneseDojo('dojo-main', 6.4, -6.8, -0.52);
     this.buildThreeStoryPagoda('pagoda-west', -7.2, -9.8);
     this.buildVillageTeaStall('tea-stall', -4.2, -4.5, 0.42);
@@ -1020,7 +1330,7 @@ export class AnimeIslandWorld {
     this.buildWoodenBridge('arch-bridge', 0.1, -13.2);
     this.buildVillageProps();
 
-    // 4. REGION 4: TWIN DRAGON MOUNTAIN PEAKS (North Fortress + Ring Peaks)
+    // 4. DOMAIN IV: TWIN DRAGON MOUNTAIN PEAKS (North Fortress + Ring Peaks)
     this.buildSliceableCliffTower('cliff-left', 'Titan Spire Cliff', -12.5, -24, 5, 4.2);
     this.buildSliceableCliffTower('cliff-dragon-w', 'Dragon Peak West', -11.5, -49, 6, 5.0);
     this.buildSliceableCliffTower('cliff-dragon-e', 'Dragon Peak East', 4.5, -51, 6, 4.8);
@@ -1028,8 +1338,8 @@ export class AnimeIslandWorld {
     this.buildSliceableCliffTower('cliff-west', 'Western Cliff Ridge', -38.0, -10, 4, 3.8);
     this.buildToriiGate('torii-peaks', -4.0, -40.5);
 
-    // 5. REGION 5: OBSIDIAN DUEL & TRAINING GROUNDS (South-East Arena)
-    this.buildDuelArena(22, 16);
+    // 5. DOMAIN V: INTERGALACTIC WARFRONT & OBSIDIAN CRATER (Boss Arena!)
+    this.buildWarfrontCrater(24, 18);
 
     // 6. LUSH SLICEABLE FOREST (Sakura Village + Whispering Sakura Forest!)
     this.buildSliceableTrees();
@@ -1205,19 +1515,107 @@ export class AnimeIslandWorld {
     }
   }
 
-  private buildDuelArena(cx: number, cz: number): void {
-    const ringFloor = new THREE.Mesh(new THREE.CylinderGeometry(10.5, 11.2, 0.24, 16), this.sharedMaterials.cobble);
-    ringFloor.position.set(cx, 0.12, cz);
-    this.registerGroundSurface(ringFloor, 'Obsidian Duel Arena Floor', 21, 21);
+  private buildWarfrontCrater(cx: number, cz: number): void {
+    // Scorched obsidian crater deck for the Kronos-IX Boss Arena!
+    const craterFloor = new THREE.Mesh(
+      new THREE.CylinderGeometry(13.2, 14.5, 0.28, 18),
+      this.sharedMaterials.obsidian
+    );
+    craterFloor.position.set(cx, 0.14, cz);
+    this.registerGroundSurface(craterFloor, 'Intergalactic Warfront Crater', 27, 27);
 
+    // Glowing crimson Boss Arena energy ring embedded in the obsidian floor
+    const arenaRing = new THREE.Mesh(
+      new THREE.RingGeometry(10.6, 11.3, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0xff285a,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide
+      })
+    );
+    arenaRing.rotation.x = -Math.PI / 2;
+    arenaRing.position.set(cx, 0.3, cz);
+    this.islandGroup.add(arenaRing);
+
+    // 6 Sliceable Obsidian Alien Energy Pylons ringing the crater
     for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2;
-      const px = cx + Math.cos(a) * 9.5;
-      const pz = cz + Math.sin(a) * 9.5;
-      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.95, 3.2, 0.95), this.sharedMaterials.stone);
-      pillar.position.set(px, 1.6, pz);
-      this.registerBlock(pillar, 'wall', 'Duel Arena Pillar', `arena-p-${i}`, 'building', 1.6, 0.72, true, 0x9aa4b2);
+      const a = (i / 6) * Math.PI * 2 + 0.25;
+      const px = cx + Math.cos(a) * 11.8;
+      const pz = cz + Math.sin(a) * 11.8;
+
+      const pylon = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.45, 0.82, 4.4, 6),
+        this.sharedMaterials.obsidian
+      );
+      pylon.position.set(px, 2.2, pz);
+      this.registerBlock(pylon, 'wall', `Alien War Pylon ${i + 1}`, `war-pylon-${i}`, 'building', 2.2, 0.85, true, 0x262336);
+
+      const crystal = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.58, 0),
+        i % 2 === 0 ? this.sharedMaterials.alienGlow : this.sharedMaterials.plasmaCore
+      );
+      crystal.position.set(px, 4.85, pz);
+      this.registerBlock(
+        crystal,
+        'furniture',
+        'Explosive Plasma Pylon Core',
+        `war-pylon-${i}`,
+        'prop',
+        0.58,
+        0.62,
+        true,
+        0xff2e6b,
+        0,
+        null,
+        true
+      );
     }
+
+    // 2 Downed Smoking Starfighter Hulls (grab & hurl them right at Kronos-IX!)
+    const wrecks: Array<[number, number, number]> = [
+      [cx - 8.5, cz - 7.0, 0.5],
+      [cx + 9.2, cz - 5.2, -0.9]
+    ];
+    wrecks.forEach(([wx, wz, wyaw], idx) => {
+      const hull = new THREE.Mesh(
+        new THREE.ConeGeometry(1.15, 3.8, 5),
+        this.sharedMaterials.wreckSteel
+      );
+      hull.rotation.z = Math.PI / 2.2;
+      hull.rotation.y = wyaw;
+      hull.position.set(wx, 0.72, wz);
+      this.registerBlock(hull, 'furniture', `Downed Starfighter Hull ${idx + 1}`, `wreck-${idx}`, 'prop', 0.75, 1.5, true, 0x5c687f);
+    });
+
+    // 4 Grab-able Explosive Plasma Fuel Cells placed around the Boss Arena rim!
+    const coreCoords: Array<[number, number]> = [
+      [cx - 6.8, cz + 6.4],
+      [cx + 6.8, cz + 6.2],
+      [cx - 7.8, cz - 1.5],
+      [cx + 7.5, cz - 1.8]
+    ];
+    coreCoords.forEach(([kx, kz], idx) => {
+      const cell = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.42, 0.42, 0.96, 8),
+        this.sharedMaterials.explosiveBarrel
+      );
+      cell.position.set(kx, 0.62, kz);
+      this.registerBlock(
+        cell,
+        'furniture',
+        'Plasma Warhead Cell (Grab & Throw!)',
+        `war-cell-${idx}`,
+        'prop',
+        0.48,
+        0.48,
+        true,
+        0xff2e6b,
+        0,
+        null,
+        true
+      );
+    });
   }
 
   private buildSliceableCliffTower(
@@ -1484,9 +1882,55 @@ export class AnimeIslandWorld {
     });
   }
 
+  private drawSpeechBubble(canvas: HTMLCanvasElement, text: string, panic = false, celebrate = false): void {
+    const ctx = canvas.getContext('2d')!;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    // Crisp manga speech balloon
+    const padX = 14;
+    const boxH = h - 28;
+    ctx.fillStyle = panic ? '#2a0e18' : celebrate ? '#0c2920' : '#ffffff';
+    ctx.strokeStyle = panic ? '#ff3868' : celebrate ? '#45f2a8' : '#101622';
+    ctx.lineWidth = 6;
+
+    ctx.beginPath();
+    ctx.roundRect(padX, 8, w - padX * 2, boxH, 24);
+    ctx.fill();
+    ctx.stroke();
+
+    // Tail triangle pointing down to speaker
+    ctx.beginPath();
+    ctx.moveTo(w * 0.5 - 14, 8 + boxH - 2);
+    ctx.lineTo(w * 0.5, h - 4);
+    ctx.lineTo(w * 0.5 + 14, 8 + boxH - 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = panic ? '#ffd5e0' : celebrate ? '#d4ffea' : '#101622';
+    ctx.font = '700 24px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text.slice(0, 32), w * 0.5, 8 + boxH * 0.5);
+  }
+
+  private setPersonSpeech(p: RoamingPerson, text: string, durationSec: number, panic = false, celebrate = false): void {
+    if (p.currentSpeech !== text) {
+      p.currentSpeech = text;
+      this.drawSpeechBubble(p.speechCanvas, text, panic, celebrate);
+      p.speechTex.needsUpdate = true;
+    }
+    p.speechTimer = Math.max(p.speechTimer, durationSec);
+    p.speechSprite.visible = true;
+  }
+
   /**
-   * Populates all 6 open-world regions with 14 stylized cel-shaded anime people
-   * featuring expressive calm/panicked anime faces (`animeFaceCalm` -> `animeFacePanic`)!
+   * Populates all 6 open-world Domains with 14 more realistically proportioned
+   * articulated humans (torso, shoulders, swinging arms + hands, striding legs
+   * + boots, hair, expressive calm/panicked anime faces, waving greetings, and
+   * dynamic floating speech bubbles!).
    */
   private buildRoamingPeople(): void {
     const robeMats = [
@@ -1496,62 +1940,169 @@ export class AnimeIslandWorld {
       this.sharedMaterials.kimonoAmber,
       this.sharedMaterials.kimonoPlum
     ];
-    const spawns: Array<{ x: number; y: number; z: number; rad: number; role: string; hat: 'straw' | 'sailor' }> = [
-      // Sakura Shrine Village
-      { x: -1.0, y: 0, z: -4.4, rad: 1.6, role: 'Straw-Hat Ronin', hat: 'straw' },
-      { x: 1.5, y: 0, z: -5.8, rad: 1.8, role: 'Shrine Guardian', hat: 'straw' },
-      { x: 0.2, y: 0, z: -9.8, rad: 2.2, role: 'Village Swordsman', hat: 'straw' },
-      { x: 3.4, y: 0, z: -7.4, rad: 1.6, role: 'Dojo Disciple', hat: 'straw' },
-      { x: -3.2, y: 0, z: -8.0, rad: 1.7, role: 'Tea Merchant', hat: 'straw' },
-      // Whispering Forest
-      { x: -26.0, y: 0, z: -22.0, rad: 2.6, role: 'Forest Scout', hat: 'straw' },
-      { x: -29.5, y: 0, z: -26.0, rad: 2.4, role: 'Shrine Maiden', hat: 'straw' },
-      // Harbor Dock Cove
-      { x: 32.0, y: 0, z: -17.0, rad: 2.4, role: 'Harbor Sailor', hat: 'sailor' },
-      { x: 28.5, y: 0, z: -19.5, rad: 2.2, role: 'Dock Merchant', hat: 'sailor' },
-      // Twin Dragon Peaks
-      { x: -4.2, y: 0, z: -43.5, rad: 2.5, role: 'Mountain Hermit', hat: 'straw' },
-      // Obsidian Duel Arena
-      { x: 21.0, y: 0, z: 14.8, rad: 3.0, role: 'Duelist Master', hat: 'straw' },
-      { x: 23.8, y: 0, z: 17.5, rad: 2.8, role: 'Rival Sorcerer', hat: 'straw' },
-      // Floating Sky-Ruins Sanctuary (high in the clouds!)
-      { x: -2.2, y: 15.5, z: -29.5, rad: 2.6, role: 'Celestial Monk', hat: 'straw' },
-      { x: 2.5, y: 15.5, z: -28.0, rad: 2.4, role: 'Sky Shrine Keeper', hat: 'straw' }
+    const spawns: Array<{
+      x: number;
+      y: number;
+      z: number;
+      rad: number;
+      role: string;
+      hat: 'straw' | 'sailor' | 'none';
+      line: string;
+    }> = [
+      // Domain I: Sakura Shrine Village
+      { x: -1.1, y: 0, z: -4.2, rad: 1.8, role: 'Village Ronin', hat: 'straw', line: 'Look up! Intergalactic war!' },
+      { x: 1.7, y: 0, z: -5.6, rad: 1.9, role: 'Shrine Guard', hat: 'none', line: 'Kronos-IX landed in Domain V!' },
+      { x: 0.2, y: 0, z: -9.8, rad: 2.2, role: 'Dojo Swordsman', hat: 'straw', line: 'Try Grab (G) & throw kegs!' },
+      { x: 3.4, y: 0, z: -7.4, rad: 1.6, role: 'Dojo Disciple', hat: 'none', line: 'Slice buildings to topple them!' },
+      { x: -3.2, y: 0, z: -8.0, rad: 1.7, role: 'Tea Merchant', hat: 'straw', line: 'Shoot down those drones!' },
+      // Domain II: Whispering Sakura Forest
+      { x: -26.0, y: 0, z: -22.0, rad: 2.6, role: 'Forest Scout', hat: 'straw', line: 'Drop-pods incoming from orbit!' },
+      { x: -29.5, y: 0, z: -26.0, rad: 2.4, role: 'Shrine Maiden', hat: 'none', line: 'Open a Portal to Sky-Ruins!' },
+      // Domain III: Harbor Dock & Sailboat Cove
+      { x: 32.0, y: 0, z: -17.0, rad: 2.4, role: 'Harbor Sailor', hat: 'sailor', line: 'Starfighters over the cove!' },
+      { x: 28.5, y: 0, z: -19.5, rad: 2.2, role: 'Dock Captain', hat: 'sailor', line: 'Careful—powder kegs explode!' },
+      // Domain IV: Twin Dragon Mountain Peaks
+      { x: -4.2, y: 0, z: -43.5, rad: 2.5, role: 'Mountain Hermit', hat: 'straw', line: 'Cleave the Dragon Peaks!' },
+      // Domain V: Warfront Crater Scouts (positioned cleanly on arena flanks so Boss sightline stays clear!)
+      { x: 10.2, y: 0, z: 16.8, rad: 1.8, role: 'Vanguard Scout', hat: 'none', line: 'Slice Kronos-IX shield plates!' },
+      { x: 18.2, y: 0, z: 26.8, rad: 2.0, role: 'Field Engineer', hat: 'sailor', line: 'Hurl Plasma Cells at the Boss!' },
+      // Domain VI: Celestial Sky-Ruins Sanctuary (high in the clouds!)
+      { x: -2.2, y: 15.5, z: -29.5, rad: 2.6, role: 'Celestial Monk', hat: 'straw', line: 'Welcome to the Sky-Ruins!' },
+      { x: 2.5, y: 15.5, z: -28.0, rad: 2.4, role: 'Sky Keeper', hat: 'none', line: 'Ambush Kronos via Portal!' }
     ];
+
+    const armGeo = new THREE.CapsuleGeometry(0.065, 0.36, 4, 7);
+    const handGeo = new THREE.SphereGeometry(0.065, 7, 6);
+    const legGeo = new THREE.CapsuleGeometry(0.082, 0.48, 4, 7);
+    const bootGeo = new THREE.BoxGeometry(0.13, 0.14, 0.22);
 
     spawns.forEach((sp, idx) => {
       const groupKey = `person-${idx}`;
       const robeMat = robeMats[idx % robeMats.length];
 
-      const bodyGeo = new THREE.CylinderGeometry(0.24, 0.4, 1.18, 7);
-      const bodyMesh = new THREE.Mesh(bodyGeo, robeMat);
-      bodyMesh.position.set(sp.x, sp.y + 0.59, sp.z);
-      const bodyBlock = this.registerBlock(bodyMesh, 'furniture', sp.role, groupKey, 'person', 0.59, 0.42, true, 0x4164a8);
+      // 1. Realistic Torso (tapered chest + shoulders + waist belt)
+      const torsoGeo = new THREE.BoxGeometry(0.42, 0.56, 0.23);
+      const bodyMesh = new THREE.Mesh(torsoGeo, robeMat);
+      bodyMesh.position.set(sp.x, sp.y + 1.04, sp.z);
 
-      // SphereGeometry with clean UVs rotated so the painted anime eyes face forward (+Z)!
-      const headGeo = new THREE.SphereGeometry(0.24, 12, 10);
+      // Waist sash / belt detail
+      const belt = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.11, 0.25), this.sharedMaterials.darkCap);
+      belt.position.set(0, -0.2, 0);
+      bodyMesh.add(belt);
+
+      // Articulated Left & Right Arms attached to shoulders!
+      const buildArm = (side: -1 | 1): THREE.Group => {
+        const pivot = new THREE.Group();
+        pivot.position.set(side * 0.27, 0.2, 0);
+        const limb = new THREE.Mesh(armGeo, robeMat);
+        limb.position.set(0, -0.22, 0);
+        this.addInkOutline(limb, 1.08);
+        const hand = new THREE.Mesh(handGeo, this.sharedMaterials.skin);
+        hand.position.set(0, -0.45, 0);
+        pivot.add(limb, hand);
+        bodyMesh.add(pivot);
+        return pivot;
+      };
+      const leftArmPivot = buildArm(-1);
+      const rightArmPivot = buildArm(1);
+
+      // Articulated Left & Right Legs + Boots attached to pelvis!
+      const buildLeg = (side: -1 | 1): THREE.Group => {
+        const pivot = new THREE.Group();
+        pivot.position.set(side * 0.115, -0.28, 0);
+        const leg = new THREE.Mesh(legGeo, this.sharedMaterials.trouserDark);
+        leg.position.set(0, -0.32, 0);
+        this.addInkOutline(leg, 1.07);
+        const boot = new THREE.Mesh(bootGeo, this.sharedMaterials.bootDark);
+        boot.position.set(0, -0.66, 0.04);
+        pivot.add(leg, boot);
+        bodyMesh.add(pivot);
+        return pivot;
+      };
+      const leftLegPivot = buildLeg(-1);
+      const rightLegPivot = buildLeg(1);
+
+      const bodyBlock = this.registerBlock(bodyMesh, 'furniture', sp.role, groupKey, 'person', 0.65, 0.42, true, 0x4164a8);
+
+      // 2. Sculpted Neck + Head with expressive calm/panicked anime face + hair cap!
+      const headGeo = new THREE.SphereGeometry(0.185, 12, 10);
       headGeo.rotateY(-Math.PI / 2);
       const headMesh = new THREE.Mesh(headGeo, this.sharedMaterials.faceCalm);
-      headMesh.position.set(sp.x, sp.y + 1.4, sp.z);
-      const headBlock = this.registerBlock(headMesh, 'furniture', `${sp.role} Face`, groupKey, 'person', 0.24, 0.26, true, 0xf6ccb0);
+      headMesh.scale.set(0.94, 1.06, 0.96);
+      headMesh.position.set(sp.x, sp.y + 1.52, sp.z);
 
-      const hatGeo =
-        sp.hat === 'sailor'
-          ? new THREE.CylinderGeometry(0.28, 0.34, 0.18, 8)
-          : new THREE.ConeGeometry(0.48, 0.24, 8);
+      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.075, 0.12, 7), this.sharedMaterials.skin);
+      neck.position.set(0, -0.18, 0);
+      headMesh.add(neck);
+
+      const hairCap = new THREE.Mesh(
+        new THREE.SphereGeometry(0.195, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.56),
+        idx % 3 === 0 ? this.sharedMaterials.hairAuburn : this.sharedMaterials.hairDark
+      );
+      hairCap.position.set(0, 0.02, -0.02);
+      headMesh.add(hairCap);
+
+      const headBlock = this.registerBlock(headMesh, 'furniture', `${sp.role} Head`, groupKey, 'person', 0.2, 0.22, true, 0xf6ccb0);
+
+      // 3. Role Headgear (Straw Hat, Sailor Cap, or Level Warrior Headband!)
+      let hatGeo: THREE.BufferGeometry;
+      if (sp.hat === 'sailor') {
+        hatGeo = new THREE.CylinderGeometry(0.22, 0.26, 0.14, 8);
+      } else if (sp.hat === 'straw') {
+        hatGeo = new THREE.ConeGeometry(0.42, 0.2, 8);
+      } else {
+        hatGeo = new THREE.TorusGeometry(0.188, 0.024, 6, 14);
+        hatGeo.rotateX(Math.PI / 2);
+      }
       const hatMesh = new THREE.Mesh(
         hatGeo,
-        sp.hat === 'sailor' ? this.sharedMaterials.sailorCap : this.sharedMaterials.strawHat
+        sp.hat === 'sailor'
+          ? this.sharedMaterials.sailorCap
+          : sp.hat === 'straw'
+            ? this.sharedMaterials.strawHat
+            : this.sharedMaterials.crimsonWood
       );
-      hatMesh.position.set(sp.x, sp.y + 1.68, sp.z);
-      const hatBlock = this.registerBlock(hatMesh, 'furniture', `${sp.role} Hat`, groupKey, 'person', 0.14, 0.46, true, 0xe6c36e);
+      hatMesh.userData.isHeadband = sp.hat === 'none';
+      hatMesh.position.set(sp.x, sp.y + (sp.hat === 'none' ? 1.59 : 1.74), sp.z);
+      const hatBlock = this.registerBlock(hatMesh, 'furniture', `${sp.role} Hat`, groupKey, 'person', 0.12, 0.36, true, 0xe6c36e);
+
+      // 4. Sleek Floating Interactive Manga Speech Bubble Sprite (never blocks reticle!)
+      const speechCanvas = document.createElement('canvas');
+      speechCanvas.width = 440;
+      speechCanvas.height = 104;
+      this.drawSpeechBubble(speechCanvas, sp.line, false, false);
+      const speechTex = new THREE.CanvasTexture(speechCanvas);
+      speechTex.colorSpace = THREE.SRGBColorSpace;
+      const speechSprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: speechTex,
+          transparent: true,
+          opacity: 0.92,
+          depthWrite: false
+        })
+      );
+      speechSprite.scale.set(1.38, 0.33, 1);
+      speechSprite.position.set(sp.x, sp.y + 2.18, sp.z);
+      speechSprite.visible = idx === 0;
+      this.islandGroup.add(speechSprite);
 
       this.roamingPeople.push({
         groupKey,
         role: sp.role,
+        dialogueIdle: sp.line,
         bodyBlock,
         headBlock,
         hatBlock,
+        leftArmPivot,
+        rightArmPivot,
+        leftLegPivot,
+        rightLegPivot,
+        speechSprite,
+        speechCanvas,
+        speechTex,
+        currentSpeech: sp.line,
+        speechTimer: idx < 2 ? 14 : 0,
+        celebrateTimer: 0,
         originX: sp.x,
         originZ: sp.z,
         groundY: sp.y,
@@ -1562,7 +2113,8 @@ export class AnimeIslandWorld {
         panicDir: new THREE.Vector3(1, 0, 0),
         bobPhase: idx * 0.9,
         alive: true,
-        isPanickedVisual: false
+        isPanickedVisual: false,
+        wavingAtPlayer: false
       });
     });
   }
@@ -1605,7 +2157,13 @@ export class AnimeIslandWorld {
     });
   }
 
-  private alertNearbyPeople(epicenter: THREE.Vector3, radius = 12.5): void {
+  private alertNearbyPeople(epicenter: THREE.Vector3, radius = 13.5): void {
+    const panicLines = [
+      'WATCH OUT!! TAKE COVER!',
+      'THE BUILDING IS FALLING!',
+      'RUN!! INCOMING BLAST!',
+      'WHOA!! WATCH THE DEBRIS!'
+    ];
     for (let i = 0; i < this.roamingPeople.length; i++) {
       const p = this.roamingPeople[i];
       if (!p.alive) continue;
@@ -1614,11 +2172,58 @@ export class AnimeIslandWorld {
       _v1.y = 0;
       const dist = _v1.length();
       if (dist < radius) {
-        p.panicTimer = 4.2;
+        p.panicTimer = 4.6;
+        p.celebrateTimer = 0;
         if (dist > 0.05) p.panicDir.copy(_v1).normalize();
         else p.panicDir.set(Math.cos(i), 0, Math.sin(i)).normalize();
+        this.setPersonSpeech(p, panicLines[i % panicLines.length], 4.2, true, false);
       }
     }
+  }
+
+  /**
+   * Real Structural Support Collapse: whenever a lower tier, pillar, trunk, or
+   * wall is sliced, blasted, or Force-Grabbed out, everything resting above it
+   * loses support and topples realistically with tipping torque!
+   */
+  private propagateStructuralCollapse(
+    removedPos: THREE.Vector3,
+    structureGroup: string,
+    footprintRadius: number,
+    pushDir: THREE.Vector3
+  ): number {
+    let collapsed = 0;
+    const horizLim = Math.max(2.4, footprintRadius * 1.45);
+    for (let i = 0; i < this.blocks.length; i++) {
+      const b = this.blocks[i];
+      if (b.isDynamic || b.isGrabbed) continue;
+      const sameGroup = b.structureGroup === structureGroup;
+      const dx = b.mesh.position.x - removedPos.x;
+      const dz = b.mesh.position.z - removedPos.z;
+      const horizDist = Math.hypot(dx, dz);
+      const isAbove = b.mesh.position.y > removedPos.y + 0.12;
+
+      if (isAbove && (sameGroup || horizDist < horizLim + b.radius * 0.5)) {
+        b.isDynamic = true;
+        b.isSleeping = false;
+        b.isShattered = true;
+        b.slicePauseTimer = Math.min(0.14, 0.04 + (b.mesh.position.y - removedPos.y) * 0.018);
+        const leanX = Math.abs(dx) > 0.05 ? Math.sign(dx) : pushDir.x || 0.6;
+        const leanZ = Math.abs(dz) > 0.05 ? Math.sign(dz) : pushDir.z || 0.4;
+        b.pendingVelocity.set(
+          leanX * (1.2 + Math.random() * 1.6) + pushDir.x * 1.5,
+          0.4 + Math.random() * 0.9,
+          leanZ * (1.2 + Math.random() * 1.6) + pushDir.z * 1.5
+        );
+        b.pendingAngular.set(
+          (Math.random() - 0.5) * 2.6 + leanZ * 1.2,
+          (Math.random() - 0.5) * 1.8,
+          (Math.random() - 0.5) * 2.6 - leanX * 1.2
+        );
+        collapsed++;
+      }
+    }
+    return collapsed;
   }
 
   public sliceAlongWorldPlane(
@@ -1634,7 +2239,7 @@ export class AnimeIslandWorld {
       return { choppedCount: 0, hitLabel: hitSurface.label, category: 'floor', newPieceCount: 0, explodedPositions: [] };
     }
 
-    this.alertNearbyPeople(hitPoint, 12.5);
+    this.alertNearbyPeople(hitPoint, 13.5);
 
     const planeN = cutPlaneNormal.clone().normalize();
     _worldPlane.setFromNormalAndCoplanarPoint(planeN, hitPoint);
@@ -1674,7 +2279,10 @@ export class AnimeIslandWorld {
 
       if (target.category === 'person') {
         for (const p of this.roamingPeople) {
-          if (p.groupKey === target.structureGroup) p.alive = false;
+          if (p.groupKey === target.structureGroup) {
+            p.alive = false;
+            p.speechSprite.visible = false;
+          }
         }
       }
 
@@ -1736,14 +2344,14 @@ export class AnimeIslandWorld {
             childBlock.slicePauseTimer = 0.085;
             childBlock.pendingVelocity
               .copy(target.velocity)
-              .addScaledVector(planeN, sideSign * (1.8 + Math.random() * 1.2))
-              .addScaledVector(bladeAxis, sideSign * (2.6 + Math.random() * 1.4))
-              .addScaledVector(sliceDirection, 1.45)
-              .add(new THREE.Vector3(0, sideSign > 0 ? 1.85 : 0.45, 0));
+              .addScaledVector(planeN, sideSign * (2.1 + Math.random() * 1.4))
+              .addScaledVector(bladeAxis, sideSign * (2.9 + Math.random() * 1.6))
+              .addScaledVector(sliceDirection, 1.8)
+              .add(new THREE.Vector3(0, sideSign > 0 ? 2.1 : 0.55, 0));
             childBlock.pendingAngular.set(
-              (Math.random() - 0.5) * 3.8,
-              (Math.random() - 0.5) * 3.2,
-              sideSign * (1.4 + Math.random() * 2.4)
+              (Math.random() - 0.5) * 4.2,
+              (Math.random() - 0.5) * 3.4,
+              sideSign * (1.6 + Math.random() * 2.6)
             );
           };
 
@@ -1759,9 +2367,9 @@ export class AnimeIslandWorld {
         target.isShattered = true;
         target.canSliceAgainAt = this.clockSec + 0.12;
         target.velocity
-          .addScaledVector(bladeAxis, 4.2)
-          .addScaledVector(sliceDirection, 3.8)
-          .add(new THREE.Vector3(0, 2.4, 0));
+          .addScaledVector(bladeAxis, 4.6)
+          .addScaledVector(sliceDirection, 4.2)
+          .add(new THREE.Vector3(0, 2.6, 0));
         target.angularVelocity.set(
           (Math.random() - 0.5) * 8,
           (Math.random() - 0.5) * 8,
@@ -1771,31 +2379,14 @@ export class AnimeIslandWorld {
       }
     }
 
-    const cutY = hitPoint.y;
-    for (let i = 0; i < this.blocks.length; i++) {
-      const b = this.blocks[i];
-      if (!hitGroups.has(b.structureGroup)) continue;
-      if (!b.isDynamic && b.mesh.position.y > cutY + 0.1) {
-        b.isDynamic = true;
-        b.isSleeping = false;
-        b.isShattered = true;
-        b.slicePauseTimer = 0.095;
-        b.pendingVelocity
-          .copy(bladeAxis)
-          .multiplyScalar(2.4 + Math.random() * 1.4)
-          .addScaledVector(sliceDirection, 1.6)
-          .add(new THREE.Vector3(0, 1.15, 0));
-        b.pendingAngular.set(
-          (Math.random() - 0.5) * 2.2,
-          (Math.random() - 0.5) * 1.6,
-          (Math.random() - 0.5) * 2.4
-        );
-      }
+    // Domino Structural Collapse for all tiers/roofs resting above the cut!
+    for (const grp of hitGroups) {
+      this.propagateStructuralCollapse(hitPoint, grp, bladeWidth * 0.75, sliceDirection);
     }
 
-    // Trigger secondary radial blast for any sliced explosive keg / campfire!
+    // Trigger secondary radial blast for any sliced explosive keg / campfire / plasma core!
     for (const expPos of explodedPositions) {
-      this.applyRadialExplosion(expPos, 7.2, 13.5);
+      this.applyRadialExplosion(expPos, 7.6, 14.0);
     }
 
     this.pruneBlocksIfNeeded();
@@ -1814,12 +2405,14 @@ export class AnimeIslandWorld {
     force = 12.0,
     onChainExplosion?: (pos: THREE.Vector3) => void
   ): number {
-    this.alertNearbyPeople(center, radius + 7.5);
+    this.alertNearbyPeople(center, radius + 8.0);
     let affected = 0;
     const secondaryExplosions: THREE.Vector3[] = [];
+    const hitGroups = new Set<string>();
 
     for (let i = 0; i < this.blocks.length; i++) {
       const b = this.blocks[i];
+      if (b.isGrabbed) continue;
       _v1.copy(b.mesh.position).sub(center);
       const dist = _v1.length();
       if (dist > radius + b.radius) continue;
@@ -1828,6 +2421,8 @@ export class AnimeIslandWorld {
       if (dist < 0.01) _v1.set(0, 1, -1);
       _v1.normalize();
 
+      hitGroups.add(b.structureGroup);
+
       if (b.isExplosive && !b.exploded) {
         b.exploded = true;
         secondaryExplosions.push(b.mesh.position.clone());
@@ -1835,7 +2430,10 @@ export class AnimeIslandWorld {
 
       if (b.category === 'person') {
         for (const p of this.roamingPeople) {
-          if (p.groupKey === b.structureGroup) p.alive = false;
+          if (p.groupKey === b.structureGroup) {
+            p.alive = false;
+            p.speechSprite.visible = false;
+          }
         }
       }
       if (b.category === 'tree') {
@@ -1846,19 +2444,25 @@ export class AnimeIslandWorld {
       b.isSleeping = false;
       b.isShattered = true;
       b.slicePauseTimer = 0;
-      b.velocity.addScaledVector(_v1, force * falloff);
-      b.velocity.y += (4.4 + Math.random() * 3.8) * falloff;
+      const massScale = Math.min(1.4, 2.2 / Math.sqrt(Math.max(0.5, b.mass)));
+      b.velocity.addScaledVector(_v1, force * falloff * massScale);
+      b.velocity.y += (4.8 + Math.random() * 4.0) * falloff * massScale;
       b.angularVelocity.set(
-        (Math.random() - 0.5) * 5.2,
-        (Math.random() - 0.5) * 5.2,
-        (Math.random() - 0.5) * 5.2
+        (Math.random() - 0.5) * 6.0,
+        (Math.random() - 0.5) * 6.0,
+        (Math.random() - 0.5) * 6.0
       );
       affected++;
     }
 
+    // Topple any upper floors left hanging above blasted foundations!
+    for (const grp of hitGroups) {
+      this.propagateStructuralCollapse(center, grp, radius * 0.65, new THREE.Vector3(0, 0.2, -1));
+    }
+
     for (const pos of secondaryExplosions) {
       onChainExplosion?.(pos);
-      this.applyRadialExplosion(pos, 6.2, 11.5);
+      this.applyRadialExplosion(pos, 6.4, 12.0);
     }
 
     return affected;
@@ -1931,17 +2535,183 @@ export class AnimeIslandWorld {
     return { surface: best, hitPoint: center, hitNormal };
   }
 
+  /**
+   * Real Rigid-Body Impulse Collisions between fast-moving dynamic debris/hurled
+   * objects and intact buildings, barrels, trees, and villagers!
+   * Bounded to at most 28 moving blocks per tick for locked 90Hz Quest 3 framerate.
+   */
+  private stepPhysicsCollisions(callbacks?: PhysicsImpactCallbacks): void {
+    const moving: DestructibleStructureBlock[] = [];
+    for (let i = 0; i < this.blocks.length; i++) {
+      const b = this.blocks[i];
+      if (!b.isDynamic || b.isSleeping || b.isGrabbed || b.slicePauseTimer > 0) continue;
+      if (b.velocity.lengthSq() > 2.6) {
+        moving.push(b);
+        if (moving.length >= 28) break;
+      }
+    }
+    if (moving.length === 0) return;
+
+    const explosionsToTrigger: THREE.Vector3[] = [];
+
+    for (let m = 0; m < moving.length; m++) {
+      const a = moving[m];
+
+      // Allow BossSystem / WarSystem to check if a hurled block smashed into Kronos-IX or an Enemy Drone!
+      if (a.isThrownProjectile && callbacks?.onThrownBlockStep) {
+        const consumed = callbacks.onThrownBlockStep(a);
+        if (consumed) {
+          a.isThrownProjectile = false;
+          a.velocity.multiplyScalar(-0.35);
+          a.velocity.y = Math.abs(a.velocity.y) + 2.5;
+          if (a.isExplosive && !a.exploded) {
+            a.exploded = true;
+            explosionsToTrigger.push(a.mesh.position.clone());
+          }
+          continue;
+        }
+      }
+
+      for (let j = 0; j < this.blocks.length; j++) {
+        const b = this.blocks[j];
+        if (a === b || b.isGrabbed) continue;
+        if (a.structureGroup === b.structureGroup && a.chopDepth > 0 && b.chopDepth > 0 && this.clockSec - a.createdAt < 0.35) {
+          continue;
+        }
+
+        const minR = (a.radius + b.radius) * 0.78;
+        const dx = b.mesh.position.x - a.mesh.position.x;
+        const dy = b.mesh.position.y - a.mesh.position.y;
+        const dz = b.mesh.position.z - a.mesh.position.z;
+        const distSq = dx * dx + dy * dy + dz * dz;
+        if (distSq >= minR * minR || distSq < 0.0001) continue;
+
+        const dist = Math.sqrt(distSq);
+        const nx = dx / dist;
+        const ny = dy / dist;
+        const nz = dz / dist;
+
+        // Relative velocity along collision normal
+        const rvx = a.velocity.x - b.velocity.x;
+        const rvy = a.velocity.y - b.velocity.y;
+        const rvz = a.velocity.z - b.velocity.z;
+        const approach = rvx * nx + rvy * ny + rvz * nz;
+        if (approach <= 0.4) continue;
+
+        // Positional separation so blocks don't sink through each other
+        const overlap = minR - dist;
+        if (b.isDynamic) {
+          a.mesh.position.x -= nx * overlap * 0.5;
+          a.mesh.position.y -= ny * overlap * 0.5;
+          a.mesh.position.z -= nz * overlap * 0.5;
+          b.mesh.position.x += nx * overlap * 0.5;
+          b.mesh.position.y += ny * overlap * 0.5;
+          b.mesh.position.z += nz * overlap * 0.5;
+        } else {
+          a.mesh.position.x -= nx * overlap;
+          a.mesh.position.y -= ny * overlap;
+          a.mesh.position.z -= nz * overlap;
+        }
+
+        // Wake intact static structures on forceful impact -> real domino smash!
+        const impactMomentum = approach * Math.sqrt(a.mass);
+        if (!b.isDynamic && (impactMomentum > 3.2 || a.isThrownProjectile)) {
+          b.isDynamic = true;
+          b.isSleeping = false;
+          b.isShattered = true;
+          this.propagateStructuralCollapse(
+            b.mesh.position,
+            b.structureGroup,
+            b.radius,
+            new THREE.Vector3(nx, ny, nz)
+          );
+          if (b.category === 'person') {
+            for (const p of this.roamingPeople) {
+              if (p.groupKey === b.structureGroup) {
+                p.alive = false;
+                p.speechSprite.visible = false;
+              }
+            }
+          }
+          if (b.category === 'tree') {
+            this.spawnPetalBurst(b.mesh.position, 14, b.surface.label.includes('Sakura'));
+          }
+        }
+
+        // Conservation of momentum impulse transfer
+        const restitution = 0.34;
+        const invMa = 1 / Math.max(0.4, a.mass);
+        const invMb = b.isDynamic ? 1 / Math.max(0.4, b.mass) : 0;
+        const impulse = ((1 + restitution) * approach) / (invMa + invMb);
+
+        a.velocity.x -= impulse * invMa * nx;
+        a.velocity.y -= impulse * invMa * ny;
+        a.velocity.z -= impulse * invMa * nz;
+
+        if (b.isDynamic) {
+          b.isSleeping = false;
+          b.velocity.x += impulse * invMb * nx;
+          b.velocity.y += impulse * invMb * ny + Math.min(3.0, approach * 0.18);
+          b.velocity.z += impulse * invMb * nz;
+          b.angularVelocity.set(
+            (Math.random() - 0.5) * 6.5,
+            (Math.random() - 0.5) * 6.5,
+            (Math.random() - 0.5) * 6.5
+          );
+        }
+
+        // Detonate explosive barrels / plasma cells on heavy impact!
+        if (approach > 3.5) {
+          if (a.isExplosive && !a.exploded) {
+            a.exploded = true;
+            explosionsToTrigger.push(a.mesh.position.clone());
+          }
+          if (b.isExplosive && !b.exploded) {
+            b.exploded = true;
+            explosionsToTrigger.push(b.mesh.position.clone());
+          }
+        }
+
+        if (this.clockSec - a.lastImpactAt > 0.22 && approach > 3.6) {
+          a.lastImpactAt = this.clockSec;
+          callbacks?.onBlockCollision?.(
+            b.mesh.position.clone(),
+            approach,
+            a.mass,
+            a.isThrownProjectile,
+            b.surface.label
+          );
+        }
+        if (a.isThrownProjectile && approach > 5.0) {
+          a.isThrownProjectile = false;
+        }
+      }
+    }
+
+    for (const pos of explosionsToTrigger) {
+      callbacks?.onChainExplosion?.(pos);
+      this.applyRadialExplosion(pos, 7.2, 13.5, callbacks?.onChainExplosion);
+    }
+  }
+
   public update(
     dt: number,
     elapsedTime: number,
     blackHolePos: THREE.Vector3 | null,
-    blackHolePull = 0
+    blackHolePull = 0,
+    viewerPos?: THREE.Vector3,
+    physicsCallbacks?: PhysicsImpactCallbacks
   ): void {
     this.clockSec = elapsedTime;
     if (!this.worldGroup.visible) return;
     this.skyMat.uniforms.uTime.value = elapsedTime;
 
-    // Pulse distant undiscovered Place Sky-Beacons gently
+    if (this.grabHaloMesh.visible) {
+      this.grabHaloMesh.rotation.y += dt * 3.8;
+      this.grabHaloMesh.rotation.x = Math.sin(elapsedTime * 3.2) * 0.4;
+    }
+
+    // Pulse distant undiscovered Domain Sky-Beacons gently
     for (let i = 0; i < this.places.length; i++) {
       const b = this.places[i].beaconMesh;
       if (b) {
@@ -1949,15 +2719,19 @@ export class AnimeIslandWorld {
       }
     }
 
-    // 1. Animate roaming anime villagers & expressive calm -> panicked faces!
+    // 1. Animate realistic articulated people (striding legs, swinging/waving arms, speech bubbles!)
     for (let i = 0; i < this.roamingPeople.length; i++) {
       const p = this.roamingPeople[i];
       if (!p.alive || p.bodyBlock.isDynamic || p.headBlock.isDynamic) {
         p.alive = false;
+        p.speechSprite.visible = false;
         continue;
       }
 
       const isPanicking = p.panicTimer > 0;
+      const isCelebrating = p.celebrateTimer > 0;
+      if (isCelebrating) p.celebrateTimer = Math.max(0, p.celebrateTimer - dt);
+
       if (isPanicking !== p.isPanickedVisual) {
         p.isPanickedVisual = isPanicking;
         p.headBlock.mesh.material = isPanicking
@@ -1968,10 +2742,18 @@ export class AnimeIslandWorld {
 
       let nx = p.bodyBlock.mesh.position.x;
       let nz = p.bodyBlock.mesh.position.z;
+      let yaw = p.bodyBlock.mesh.rotation.y;
+      let moveFactor = 1.0;
+
+      // Check proximity interaction with the player!
+      const playerDist = viewerPos
+        ? Math.hypot(viewerPos.x - nx, viewerPos.z - nz) + Math.abs(viewerPos.y - (p.groundY + 1.6)) * 2
+        : 999;
 
       if (isPanicking) {
+        p.wavingAtPlayer = false;
         p.panicTimer = Math.max(0, p.panicTimer - dt);
-        const runSpeed = 3.6;
+        const runSpeed = 4.0;
         nx += p.panicDir.x * runSpeed * dt;
         nz += p.panicDir.z * runSpeed * dt;
         if (p.groundY > 10) {
@@ -1979,11 +2761,18 @@ export class AnimeIslandWorld {
         } else if (Math.hypot(nx, nz + 12) > 54) {
           p.panicDir.negate();
         }
-        const yaw = Math.atan2(p.panicDir.x, p.panicDir.z);
-        p.bodyBlock.mesh.rotation.y = yaw;
-        p.headBlock.mesh.rotation.y = yaw;
-        p.hatBlock.mesh.rotation.y = yaw;
+        yaw = Math.atan2(p.panicDir.x, p.panicDir.z);
+        moveFactor = 2.0;
+      } else if (viewerPos && playerDist < 7.5) {
+        // Turn toward the player, stop walking, wave hello, and show domain/war dialogue!
+        p.wavingAtPlayer = true;
+        moveFactor = 0.08;
+        yaw = Math.atan2(viewerPos.x - nx, viewerPos.z - nz);
+        if (!isCelebrating) {
+          this.setPersonSpeech(p, p.dialogueIdle, 2.2, false, false);
+        }
       } else {
+        p.wavingAtPlayer = false;
         p.angle += p.speed * dt * 0.55;
         const targetX = p.originX + Math.cos(p.angle) * p.patrolRadius;
         const targetZ = p.originZ + Math.sin(p.angle) * p.patrolRadius;
@@ -1991,22 +2780,86 @@ export class AnimeIslandWorld {
         const dz = targetZ - nz;
         nx += dx * Math.min(1, dt * 1.8);
         nz += dz * Math.min(1, dt * 1.8);
-        const yaw = Math.atan2(dx, dz);
-        p.bodyBlock.mesh.rotation.y = yaw;
-        p.headBlock.mesh.rotation.y = yaw;
-        p.hatBlock.mesh.rotation.y = yaw;
+        yaw = Math.atan2(dx, dz);
       }
 
-      const bobFreq = isPanicking ? 18 : 7.5;
-      const bobAmp = isPanicking ? 0.12 : 0.045;
-      const bob = Math.abs(Math.sin(elapsedTime * bobFreq + p.bobPhase)) * bobAmp;
+      // Speech bubble timer & distance visibility (avoid overlapping / blocking reticle when < 2.8m!)
+      if (p.speechTimer > 0) {
+        p.speechTimer = Math.max(0, p.speechTimer - dt);
+        p.speechSprite.visible = p.speechTimer > 0 && playerDist >= 2.8 && playerDist < 20;
+      } else {
+        p.speechSprite.visible = false;
+      }
 
-      p.bodyBlock.mesh.position.set(nx, p.groundY + 0.59 + bob, nz);
-      p.headBlock.mesh.position.set(nx, p.groundY + 1.4 + bob * 1.15, nz);
-      p.hatBlock.mesh.position.set(nx, p.groundY + 1.68 + bob * 1.25, nz);
+      // Articulated realistic limb animation!
+      const strideFreq = isPanicking ? 14 : 6.2;
+      const swing = Math.sin(elapsedTime * strideFreq + p.bobPhase) * (isPanicking ? 0.92 : 0.48 * moveFactor);
+      const bob = Math.abs(Math.sin(elapsedTime * strideFreq + p.bobPhase)) * (isPanicking ? 0.09 : 0.035 * moveFactor);
+
+      p.leftLegPivot.rotation.x = swing;
+      p.rightLegPivot.rotation.x = -swing;
+
+      if (isPanicking) {
+        // Flail arms overhead in panic!
+        p.leftArmPivot.rotation.x = -2.6 + Math.sin(elapsedTime * 18 + i) * 0.35;
+        p.rightArmPivot.rotation.x = -2.6 - Math.sin(elapsedTime * 18 + i) * 0.35;
+        p.leftArmPivot.rotation.z = -0.35;
+        p.rightArmPivot.rotation.z = 0.35;
+      } else if (isCelebrating) {
+        // Pump fists in victory!
+        p.leftArmPivot.rotation.x = -2.7 + Math.sin(elapsedTime * 12 + i) * 0.4;
+        p.rightArmPivot.rotation.x = -2.7 + Math.cos(elapsedTime * 12 + i) * 0.4;
+        p.leftArmPivot.rotation.z = -0.25;
+        p.rightArmPivot.rotation.z = 0.25;
+      } else if (p.wavingAtPlayer) {
+        // Friendly realistic wave with right hand!
+        p.leftArmPivot.rotation.x = 0.08;
+        p.leftArmPivot.rotation.z = -0.08;
+        p.rightArmPivot.rotation.x = -2.55;
+        p.rightArmPivot.rotation.z = 0.38 + Math.sin(elapsedTime * 11 + i) * 0.32;
+      } else {
+        p.leftArmPivot.rotation.x = -swing * 0.85;
+        p.rightArmPivot.rotation.x = swing * 0.85;
+        p.leftArmPivot.rotation.z = -0.08;
+        p.rightArmPivot.rotation.z = 0.08;
+      }
+
+      p.bodyBlock.mesh.rotation.y = yaw;
+      p.headBlock.mesh.rotation.y = yaw;
+      p.hatBlock.mesh.rotation.y = yaw;
+
+      p.bodyBlock.mesh.position.set(nx, p.groundY + 1.04 + bob, nz);
+      p.headBlock.mesh.position.set(nx, p.groundY + 1.52 + bob * 1.1, nz);
+      p.hatBlock.mesh.position.set(
+        nx,
+        p.groundY + (p.hatBlock.mesh.userData.isHeadband ? 1.59 : 1.74) + bob * 1.15,
+        nz
+      );
+      p.speechSprite.position.set(nx, p.groundY + 2.18 + bob, nz);
     }
 
-    // 2. Step dynamic sliced blocks (anime freeze-slide + cooling cut caps + auto-sleep)
+    // Keep at most 1 closest speech bubble visible at once so adjacent villagers never overlap!
+    if (viewerPos) {
+      let closestSpeaker: RoamingPerson | null = null;
+      let closestDistSq = Infinity;
+      for (let i = 0; i < this.roamingPeople.length; i++) {
+        const p = this.roamingPeople[i];
+        if (!p.speechSprite.visible) continue;
+        const dSq = p.bodyBlock.mesh.position.distanceToSquared(viewerPos);
+        if (dSq < closestDistSq) {
+          closestDistSq = dSq;
+          closestSpeaker = p;
+        }
+      }
+      for (let i = 0; i < this.roamingPeople.length; i++) {
+        const p = this.roamingPeople[i];
+        if (p.speechSprite.visible && p !== closestSpeaker) {
+          p.speechSprite.visible = false;
+        }
+      }
+    }
+
+    // 2. Step dynamic sliced/hurled blocks (anime freeze-slide + gravity + cooling cut caps + auto-sleep)
     const hotCol = new THREE.Color(0xffd8e4);
     const coolCol = new THREE.Color(0x232938);
 
@@ -2017,6 +2870,11 @@ export class AnimeIslandWorld {
         b.cutGlowAge += dt;
         const coolT = Math.min(1, b.cutGlowAge / 0.5);
         b.cutCapMat.color.copy(hotCol).lerp(coolCol, coolT);
+      }
+
+      if (b.isGrabbed) {
+        b.mesh.rotation.y += dt * 1.4;
+        continue;
       }
 
       if (blackHolePos && blackHolePull > 0) {
@@ -2045,7 +2903,7 @@ export class AnimeIslandWorld {
         b.velocity.multiplyScalar(0.975);
         b.mesh.scale.multiplyScalar(Math.max(0.02, 1 - dt * 0.28 * Math.min(1, 3.0 / dist)));
       } else {
-        b.velocity.y -= 10.6 * dt;
+        b.velocity.y -= 11.2 * dt;
       }
 
       b.mesh.position.addScaledVector(b.velocity, dt);
@@ -2057,18 +2915,31 @@ export class AnimeIslandWorld {
         const groundY = this.getGroundHeightAt(b.mesh.position.x, b.mesh.position.z, b.mesh.position.y);
         const floorStop = groundY + Math.max(0.1, b.halfHeight * 0.72);
         if (b.mesh.position.y < floorStop) {
+          const hitSpeed = Math.abs(b.velocity.y);
           b.mesh.position.y = floorStop;
-          b.velocity.y = Math.abs(b.velocity.y) * 0.26;
-          b.velocity.x *= 0.72;
-          b.velocity.z *= 0.72;
-          b.angularVelocity.multiplyScalar(0.65);
-          if (Math.abs(b.velocity.y) < 0.22 && b.velocity.lengthSq() < 0.06) {
+          b.velocity.y = hitSpeed * 0.28;
+          b.velocity.x *= 0.75;
+          b.velocity.z *= 0.75;
+          b.angularVelocity.multiplyScalar(0.68);
+          if (b.isThrownProjectile && b.isExplosive && !b.exploded && hitSpeed > 3.2) {
+            b.exploded = true;
+            b.isThrownProjectile = false;
+            const pos = b.mesh.position.clone();
+            physicsCallbacks?.onChainExplosion?.(pos);
+            this.applyRadialExplosion(pos, 7.2, 13.5, physicsCallbacks?.onChainExplosion);
+          } else if (hitSpeed < 0.25 && b.velocity.lengthSq() < 0.08) {
             b.velocity.set(0, 0, 0);
             b.angularVelocity.set(0, 0, 0);
             b.isSleeping = true;
+            b.isThrownProjectile = false;
           }
         }
       }
+    }
+
+    // 2B. Real Block-to-Block Rigid-Body Impulse Collisions & Domino Smashes!
+    if (!blackHolePos) {
+      this.stepPhysicsCollisions(physicsCallbacks);
     }
 
     // 3. Step GPU-instanced Sakura blossoms & leaves

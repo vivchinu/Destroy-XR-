@@ -450,14 +450,66 @@
     cursor: pointer;
   }
 
+  .pill-boss {
+    min-block-size: 2.15rem;
+    padding: 0.34rem 0.76rem;
+    border-radius: 0.42rem;
+    background: var(--crimson);
+    color: var(--paper-white);
+    border: 1.5px solid oklch(96% 0.03 20 / 0.55);
+    font-family: var(--font-mono);
+    font-size: 0.73rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    cursor: pointer;
+    box-shadow: 0 3px 10px oklch(28% 0.14 14 / 0.45);
+    transition: background-color 120ms ease;
+  }
+
+  .pill-boss:hover {
+    background: color-mix(in oklch, var(--crimson) 84%, white 16%);
+  }
+
+  .score-pill {
+    min-block-size: 2.15rem;
+    padding: 0.28rem 0.7rem;
+    border-radius: 0.42rem;
+    background: oklch(11% 0.015 250 / 0.9);
+    border: 1.5px solid oklch(78% 0.14 75 / 0.55);
+    color: var(--amber-dark);
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .combo-badge {
+    padding: 0.06rem 0.38rem;
+    border-radius: 999px;
+    background: var(--crimson);
+    color: var(--paper-white);
+    font-size: 0.68rem;
+    font-weight: 700;
+  }
+
+  .combo-badge[hidden],
+  .score-pill[hidden],
+  .pill-boss[hidden],
+  .pill-dark[hidden] {
+    display: none;
+  }
+
   .pill-subtle {
     min-block-size: 2.15rem;
-    padding: 0.34rem 0.68rem;
+    padding: 0.34rem 0.64rem;
     border-radius: 0.42rem;
     background: oklch(12% 0.012 250 / 0.82);
     color: oklch(93% 0.008 240);
     border: 1px solid oklch(100% 0 0 / 0.18);
-    font-size: 0.77rem;
+    font-size: 0.76rem;
     font-weight: 600;
     display: inline-flex;
     align-items: center;
@@ -476,6 +528,131 @@
 
   .pill-subtle[hidden],
   .pill-accent[hidden] {
+    display: none;
+  }
+
+  /* Multi-Phase Boss Fight Health Bar (Native <progress> styled per Modern Web Guidance) */
+  .boss-hud {
+    position: absolute;
+    inset-block-start: 3.4rem;
+    inset-inline-start: 50%;
+    transform: translateX(-50%);
+    inline-size: min(37rem, calc(100vw - 1.5rem));
+    padding: 0.52rem 0.85rem 0.56rem;
+    border-radius: 0.68rem;
+    background: oklch(10% 0.02 18 / 0.92);
+    border: 1.5px solid oklch(64% 0.22 14 / 0.75);
+    box-shadow: var(--shadow-ink);
+    display: grid;
+    gap: 0.34rem;
+    pointer-events: auto;
+    contain: layout style paint;
+  }
+
+  .boss-hud[hidden] {
+    display: none;
+  }
+
+  .boss-hud-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: nowrap;
+  }
+
+  .boss-phase-badge {
+    padding: 0.1rem 0.45rem;
+    border-radius: 0.28rem;
+    background: var(--crimson);
+    color: var(--paper-white);
+    font-family: var(--font-mono);
+    font-size: 0.66rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    flex-shrink: 0;
+  }
+
+  .boss-name {
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    color: var(--paper-white);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .boss-hp-text {
+    margin-inline-start: auto;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: oklch(86% 0.14 55);
+    white-space: nowrap;
+  }
+
+  .boss-respawn-btn {
+    min-block-size: 1.7rem;
+    padding: 0.15rem 0.6rem;
+    border-radius: 0.35rem;
+    border: 1px solid var(--paper-white);
+    background: var(--crimson);
+    color: var(--paper-white);
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    font-weight: 700;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .boss-respawn-btn[hidden] {
+    display: none;
+  }
+
+  .boss-progress {
+    appearance: none;
+    border: 0 solid;
+    overflow: clip;
+    inline-size: 100%;
+    block-size: 0.64rem;
+    border-radius: 999px;
+    background: oklch(20% 0.02 250);
+    --boss-bar-fill: linear-gradient(90deg, #ff285a 0%, #ff7a38 75%, #ffd25a 100%);
+  }
+
+  .boss-progress::-webkit-progress-bar {
+    background: transparent;
+  }
+
+  .boss-progress::-webkit-progress-value {
+    background: var(--boss-bar-fill);
+    border-radius: 999px;
+    transition: inline-size 160ms ease;
+  }
+
+  .boss-progress::-moz-progress-bar {
+    background: var(--boss-bar-fill);
+    border-radius: 999px;
+    transition: inline-size 160ms ease;
+  }
+
+  .boss-tactic {
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    letter-spacing: 0.04em;
+    color: oklch(86% 0.05 210);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .active-hud:has(#boss-hud:not([hidden])) .smart-cue {
+    display: none;
+  }
+
+  /* Strict Hand-Visibility UI Gating: hide hand technique dock when hands are hidden! */
+  .active-hud[data-hands-visible='false'] .command-rail,
+  .active-hud[data-hands-visible='false'] .charge-meter {
     display: none;
   }
 
@@ -776,6 +953,12 @@
 
   .rail-btn-quake.is-active {
     background: var(--amber-dark);
+    color: var(--ink-black);
+    border-color: var(--paper-white);
+  }
+
+  .rail-btn-grab.is-active {
+    background: oklch(72% 0.16 286);
     color: var(--ink-black);
     border-color: var(--paper-white);
   }

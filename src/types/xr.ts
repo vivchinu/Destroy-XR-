@@ -84,6 +84,10 @@ export interface SpatialAnchorRecord {
 export interface HandSnapshot {
   handedness: 'left' | 'right';
   tracked: boolean;
+  /** True only once the hand has passed anatomical sanity checks for >= 3 frames. */
+  confidenceOk: boolean;
+  /** True when full 25-joint XRHand mesh is active (false for controller fallback). */
+  isHandMesh: boolean;
   wristPos: THREE.Vector3;
   palmPos: THREE.Vector3;
   palmNormal: THREE.Vector3;
@@ -107,6 +111,8 @@ export interface HandSnapshot {
 export interface GestureFrame {
   left: HandSnapshot;
   right: HandSnapshot;
+  /** True iff at least one hand is actively visible & confidently tracked. */
+  hasVisibleHand: boolean;
   /** True when BOTH hands are holding a thumb + middle-finger pinch simultaneously. */
   twoHandMiddlePinch: boolean;
   /** True when both open palms face each other close together to conjure the singularity. */
